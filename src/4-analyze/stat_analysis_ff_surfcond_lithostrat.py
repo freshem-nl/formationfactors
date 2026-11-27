@@ -34,19 +34,24 @@ import numpy as np
 os.chdir(os.path.join(os.path.dirname(__file__), "..", ".."))
 
 path_labresults = Path("data/3-input/lab_results")
-fn_labresults = path_labresults / "20260304_tbl20_WPchloride_FFdata.xlsx"
+fn_labresults = Path(os.environ.get("FRESHEM_LAB_FILE", path_labresults / "20260304_tbl20_WPchloride_FFdata.xlsx"))
+# run settings, overridable for a run on another lab table (defaults = the published v4 run):
+#   FRESHEM_LAB_FILE  lab table (tbl20), FRESHEM_RUN_TAG  suffix of the output folder,
+#   FRESHEM_SIP5      "1" include SIP5, "0" exclude
+RUN_TAG = os.environ.get("FRESHEM_RUN_TAG", "")
+OUT_ROOT = "data/4-output/ff_ecs_uncertainty" + (f"_{RUN_TAG}" if RUN_TAG else "")
 fn_labresults_inc_grainsize = path_labresults / "20260126_tbl05_Measurementdata_Full.xlsx"
 
 alpha = 0.1
 
-SIP5 = True # include (True) of exclude (False) SIP5
+SIP5 = os.environ.get("FRESHEM_SIP5", "1") == "1" # include (True) of exclude (False) SIP5
 
 if SIP5 == True:
-    path_results = Path("data/4-output/ff_ecs_uncertainty/SIP3_SIP5_combined/dunn_test_results_lithostrat")
-    path_monte_carlo =Path("data/4-output/ff_ecs_uncertainty/SIP3_SIP5_combined/for_monte_carlo")
+    path_results = Path(f"{OUT_ROOT}/SIP3_SIP5_combined/dunn_test_results_lithostrat")
+    path_monte_carlo =Path(f"{OUT_ROOT}/SIP3_SIP5_combined/for_monte_carlo")
 else:
-    path_results = Path("data/4-output/ff_ecs_uncertainty/dunn_test_results_lithostrat")
-    path_monte_carlo =Path("data/4-output/ff_ecs_uncertainty/for_monte_carlo")
+    path_results = Path(f"{OUT_ROOT}/dunn_test_results_lithostrat")
+    path_monte_carlo =Path(f"{OUT_ROOT}/for_monte_carlo")
 
 
 path_results.mkdir(exist_ok=True, parents=True)

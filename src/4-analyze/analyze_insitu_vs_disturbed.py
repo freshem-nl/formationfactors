@@ -31,8 +31,10 @@ import pandas as pd  # noqa: E402
 import scipy.stats as st  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
-FN_LAB = ROOT / "data/3-input/lab_results/20260304_tbl20_WPchloride_FFdata.xlsx"
-OUT = ROOT / "reports/ff_ecs_lookup_table"
+FN_LAB = Path(os.environ.get("FRESHEM_LAB_FILE", ROOT / "data/3-input/lab_results/20260304_tbl20_WPchloride_FFdata.xlsx"))
+if not FN_LAB.is_absolute():
+    FN_LAB = ROOT / FN_LAB
+OUT = ROOT / ("reports/ff_ecs_lookup_table" + (f"_{os.environ['FRESHEM_RUN_TAG']}" if os.environ.get("FRESHEM_RUN_TAG") else ""))
 FF, ECS = "SIP3_FormationFactor_F_3W_unitless", "SIP3_SurfCond_Sigmas_3W_S/m"
 FLOOR = 1.01e-4  # ECs at the reporting floor ("too slow sigma_s_3W"): not determined
 
@@ -150,6 +152,53 @@ def floor_check(df, pr):
     return out
 
 
+def unpaired_insitu(df):
+    """In-situ samples without a disturbed twin: how do they compare with the disturbed samples, and what would
+    adding them do to the lithoclass statistics?"""
+    tw = set(df.loc[~df.insitu, "key"])
+    u = df[df.insitu & ~df["key"].isin(tw) & df[FF].notna()].copy()
+    base = df[~df.insitu & ~df.h & df[FF].notna() & (df["Stratigrafie"] != "AAOM")]
+    out = {"n": int(len(u)), "n_vertical": int((~u.h).sum()), "boreholes": sorted(u.Boornummer.unique().tolist()),
+           "places": sorted(u.Plaats.unique().tolist()), "litho": u.litho.value_counts().to_dict(),
+           "strat": u.Stratigrafie.value_counts().to_dict(), "by_litho": {}}
+    for lit, g in u.groupby("litho"):
+        b = base[base.litho == lit]
+        if len(g) < 3 or len(b) < 5:
+            continue
+        gf, bf = np.log(g[FF]), np.log(b[FF])
+        ge, be = np.log(g.loc[g[ECS] > FLOOR, ECS]), np.log(b.loc[b[ECS] > FLOOR, ECS])
+        allf = pd.concat([bf, gf])
+        out["by_litho"][lit] = {
+            "n_insitu": int(len(g)), "n_disturbed": int(len(b)),
+            "F_insitu": float(np.exp(gf.mean())), "F_disturbed": float(np.exp(bf.mean())),
+            "p_F": float(st.mannwhitneyu(gf, bf).pvalue),
+            "ECs_insitu": float(np.exp(ge.mean())) if len(ge) else None,
+            "ECs_disturbed": float(np.exp(be.mean())), "p_ECs": float(st.mannwhitneyu(ge, be).pvalue) if len(ge) >= 3 else None,
+            "F_combined": float(np.exp(allf.mean())), "sd_lnF_disturbed": float(bf.std()), "sd_lnF_combined": float(allf.std())}
+    out["depth_median_insitu"] = float(u.SampleTop_m.median())
+    out["depth_median_disturbed"] = float(base.SampleTop_m.median())
+    # per stratigraphic unit, in-situ (unpaired) against disturbed
+    u["strat"] = u["Stratigrafie"].str.replace("-(MG|WG)", "", regex=True)
+    base = base.assign(strat=base["Stratigrafie"].str.replace("-(MG|WG)", "", regex=True))
+    out["by_strat"] = {k: {"n_insitu": int(len(g)), "F_insitu": float(np.exp(np.log(g[FF]).mean())),
+                           "depth_insitu": float(g.SampleTop_m.median()),
+                           "n_disturbed": int((base.strat == k).sum()),
+                           "F_disturbed": (float(np.exp(np.log(base.loc[base.strat == k, FF]).mean()))
+                                           if (base.strat == k).any() else None),
+                           "depth_disturbed": (float(base.loc[base.strat == k, "SampleTop_m"].median())
+                                               if (base.strat == k).any() else None)}
+                       for k, g in u.groupby("strat")}
+    # depth trend of ln F in sand: disturbed only, and disturbed + unpaired in situ (vertical plugs)
+    sand = ["zf", "zm", "zg", "z"]
+    for key, d_ in [("depth_trend_disturbed", base[base.litho.isin(sand)]),
+                    ("depth_trend_all", pd.concat([base[base.litho.isin(sand)], u[u.litho.isin(sand) & ~u.h]]))]:
+        rho, pv = st.spearmanr(d_.SampleTop_m, np.log(d_[FF]))
+        slope = np.polyfit(np.log10(d_.SampleTop_m.clip(lower=0.1)), np.log(d_[FF]), 1)[0]
+        out[key] = {"n": int(len(d_)), "spearman": float(rho), "p": float(pv),
+                    "lnF_per_decade_depth": float(slope), "depth_max": float(d_.SampleTop_m.max())}
+    return out
+
+
 def _style(ax):
     ax.grid(color=GRID, lw=0.6)
     ax.spines[["top", "right"]].set_visible(False)
@@ -206,7 +255,9 @@ def figure(pr, res, path):
             va="bottom")
     places = pr.groupby("borehole").place.first()
     ax.set_xticks(range(len(bh)))
-    ax.set_xticklabels([f"{b}\n{places[b]}" for b in bh], fontsize=7.5)
+    many = len(bh) > 6
+    ax.set_xticklabels([f"{b}\n{places[b]}" for b in bh], fontsize=7 if many else 7.5,
+                       rotation=30 if many else 0, ha="right" if many else "center")
     ax.set_ylabel("ln(F in situ / F disturbed)", fontsize=8.5)
     ax.set_ylim(-0.6, 1.3)
     _style(ax)
@@ -231,6 +282,7 @@ def main():
     res["insitu_samples"] = n_insitu
     res["horizontal_vs_vertical"] = horizontal_vs_vertical(df)
     res["floor"] = floor_check(df, pr)
+    res["unpaired_insitu"] = unpaired_insitu(df)
     pr.to_csv(OUT / "insitu_pairs.csv", index=False)
     (OUT / "insitu_vs_disturbed.json").write_text(json.dumps(res, indent=2))
     figure(pr, res, OUT / "fig_insitu_pairs.png")

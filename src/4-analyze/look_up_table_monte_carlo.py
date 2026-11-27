@@ -29,17 +29,22 @@ path_geotop_codes = "data/1-external/GeoTOP_formaties_afzettingsmilieus _JanG_fi
 path_regis_codes = "data/1-external/regis_formaties_afzettingsmilieus _JanG_final.csv"
 path_sample_data = f"{path_input}/20260304_tbl20_WPchloride_FFdata_with_facies.csv"
 
-SIP5 = False # include (True) of exclude (False) SIP5
+# run settings, overridable for a run on another lab table (defaults = the published v4 run):
+#   FRESHEM_LAB_FILE  lab table (tbl20), FRESHEM_RUN_TAG  suffix of the output folder,
+#   FRESHEM_SIP5      "1" include SIP5, "0" exclude
+RUN_TAG = os.environ.get("FRESHEM_RUN_TAG", "")
+OUT_ROOT = "data/4-output/ff_ecs_uncertainty" + (f"_{RUN_TAG}" if RUN_TAG else "")
+SIP5 = os.environ.get("FRESHEM_SIP5", "0") == "1" # include (True) of exclude (False) SIP5
 
 if SIP5 == True:
     print("SIP3 + SIP5 measurements")
-    path_monte_carlo = Path("data/4-output/ff_ecs_uncertainty/SIP3_SIP5_combined/for_monte_carlo")
-    path_results_strat_litho = f"data/4-output/ff_ecs_uncertainty/SIP3_SIP5_combined/dunn_test_results_lithostrat/median_mean_std_stratlitho_manual_groups.csv"
+    path_monte_carlo = Path(f"{OUT_ROOT}/SIP3_SIP5_combined/for_monte_carlo")
+    path_results_strat_litho = f"{OUT_ROOT}/SIP3_SIP5_combined/dunn_test_results_lithostrat/median_mean_std_stratlitho_manual_groups.csv"
     str_sip = "_SIP3_SIP5"
 else:
     print("only SIP3 measurements")
-    path_monte_carlo =Path("data/4-output/ff_ecs_uncertainty/for_monte_carlo")
-    path_results_strat_litho = f"data/4-output/ff_ecs_uncertainty/dunn_test_results_lithostrat/median_mean_std_stratlitho_manual_groups.csv"
+    path_monte_carlo =Path(f"{OUT_ROOT}/for_monte_carlo")
+    path_results_strat_litho = f"{OUT_ROOT}/dunn_test_results_lithostrat/median_mean_std_stratlitho_manual_groups.csv"
     str_sip = "_SIP3"
 
 path_results_facies_litho =  f"{path_monte_carlo}/lithofacies_for_monte_carlo.csv"

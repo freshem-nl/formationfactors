@@ -9,12 +9,13 @@ The groups only depend on group sizes (n >= 5) and the hard-coded manual merges,
 so the Kruskal-Wallis / Dunn tests themselves are not needed to reproduce them.
 Keep MANUAL_* and SPECIAL_STATS in sync with those scripts.
 """
+import os
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
 
-FN_LAB = Path("data/3-input/lab_results/20260304_tbl20_WPchloride_FFdata.xlsx")
+FN_LAB = Path(os.environ.get("FRESHEM_LAB_FILE", "data/3-input/lab_results/20260304_tbl20_WPchloride_FFdata.xlsx"))
 MIN_N = 5
 
 FF_COL = "SIP3_FormationFactor_F_3W_unitless"

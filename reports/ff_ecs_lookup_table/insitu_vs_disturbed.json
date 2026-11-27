@@ -485,5 +485,96 @@
         "p_mwu": 0.010535285496585804
       }
     }
+  },
+  "unpaired_insitu": {
+    "n": 7,
+    "n_vertical": 0,
+    "boreholes": [
+      "B44B0718",
+      "B49E1446",
+      "B49E1470"
+    ],
+    "places": [
+      "Bergen op Zoom",
+      "Kruisland",
+      "Werkendam"
+    ],
+    "litho": {
+      "zg": 3,
+      "kz": 2,
+      "z": 1,
+      "zm": 1
+    },
+    "strat": {
+      "ST": 2,
+      "WA": 2,
+      "OO": 2,
+      "BR": 1
+    },
+    "by_litho": {
+      "zg": {
+        "n_insitu": 3,
+        "n_disturbed": 38,
+        "F_insitu": 5.06222593653782,
+        "F_disturbed": 4.676223416381809,
+        "p_F": 0.7953095684803002,
+        "ECs_insitu": 0.006544140167969058,
+        "ECs_disturbed": 0.004796388537435797,
+        "p_ECs": 0.9090909090909091,
+        "F_combined": 4.70344111547936,
+        "sd_lnF_disturbed": 0.238010080879402,
+        "sd_lnF_combined": 0.24548922912331161
+      }
+    },
+    "depth_median_insitu": 34.78,
+    "depth_median_disturbed": 3.2,
+    "by_strat": {
+      "BR": {
+        "n_insitu": 1,
+        "F_insitu": 6.07541031094018,
+        "depth_insitu": 183.42,
+        "n_disturbed": 3,
+        "F_disturbed": 6.385641874341967,
+        "depth_disturbed": 183.15
+      },
+      "OO": {
+        "n_insitu": 2,
+        "F_insitu": 7.835459963170841,
+        "depth_insitu": 152.5,
+        "n_disturbed": 10,
+        "F_disturbed": 4.611371110550539,
+        "depth_disturbed": 49.0
+      },
+      "ST": {
+        "n_insitu": 2,
+        "F_insitu": 4.115041434840891,
+        "depth_insitu": 24.625,
+        "n_disturbed": 3,
+        "F_disturbed": 3.83856500682562,
+        "depth_disturbed": 22.74
+      },
+      "WA": {
+        "n_insitu": 2,
+        "F_insitu": 5.708009845730988,
+        "depth_insitu": 32.11,
+        "n_disturbed": 9,
+        "F_disturbed": 6.0334026303932475,
+        "depth_disturbed": 33.0
+      }
+    },
+    "depth_trend_disturbed": {
+      "n": 169,
+      "spearman": -0.18128687749838038,
+      "p": 0.018333254583059646,
+      "lnF_per_decade_depth": -0.052158503064746786,
+      "depth_max": 230.11
+    },
+    "depth_trend_all": {
+      "n": 169,
+      "spearman": -0.18128687749838038,
+      "p": 0.018333254583059646,
+      "lnF_per_decade_depth": -0.052158503064746786,
+      "depth_max": 230.11
+    }
   }
 }
