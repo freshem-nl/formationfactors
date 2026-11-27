@@ -2,7 +2,9 @@
 
 Every in-situ sample (Type_name FF_inSitu / FF_inSitu_h, sample number Fi###) has a disturbed twin from the
 same borehole and depth interval (FF_Disturbed / FF_Disturbed_h, Fd###). The pairs show whether the disturbed
-samples, on which the look-up tables are based, are biased against the in-situ "gold standard".
+samples, on which the look-up tables are based, are biased against the in-situ "gold standard". _h marks a plug cut
+horizontally from the core instead of vertically. Also checks horizontal against vertical plugs and whether an ECs
+at the floor of 10^-4 S/m is a very low value or a failed measurement.
 
 Outputs (reports/ff_ecs_lookup_table/):
 - insitu_vs_disturbed.json   summary statistics (all pairs, per lithoclass, per borehole, _h pairs)
@@ -16,6 +18,7 @@ from __future__ import annotations
 
 import json
 import os
+import sys
 from pathlib import Path
 
 import matplotlib
@@ -33,8 +36,8 @@ OUT = ROOT / "reports/ff_ecs_lookup_table"
 FF, ECS = "SIP3_FormationFactor_F_3W_unitless", "SIP3_SurfCond_Sigmas_3W_S/m"
 FLOOR = 1.01e-4  # ECs at the reporting floor ("too slow sigma_s_3W"): not determined
 
-LITHO_COLOR = {"v": "#ee7fac", "k": "#257de0", "kz": "#00b894", "zf": "#f2a600", "zm": "#f47230",
-               "zg": "#6a4ce2", "z": "#008a17", "sch": "#ec4647"}
+sys.path.insert(0, str(ROOT / "src/5-visualize"))
+from style_colors import LITHO_COLOR, MARKER_EDGE  # noqa: E402
 INK, INK2, GRID = "#191919", "#666666", "#e6e5e0"
 
 
@@ -98,6 +101,55 @@ def analyse(pr):
     return res
 
 
+def horizontal_vs_vertical(df):
+    """Horizontal (_h) against vertical plugs from the same core and sample number, per sample kind."""
+    df = df.assign(num=df["Sample_Nr"].str[2:].str.rstrip("h"))
+    m = df[df.h].merge(df[~df.h], on=["Boornummer", "num", "insitu"], suffixes=("_h", "_v"))
+    out = {"twins": int(len(m)), "max_dz_m": float((m["SampleTop_m_h"] - m["SampleTop_m_v"]).abs().max()),
+           "h_without_v": int(df.h.sum() - m.drop_duplicates(["Boornummer", "num", "insitu"]).shape[0])}
+    for key, ins in [("insitu", True), ("disturbed", False)]:
+        g = m[m.insitu == ins]
+        out[key] = {"lnF": summarise(np.log(g[f"{FF}_h"] / g[f"{FF}_v"])),
+                    "lnECs": summarise(np.log(g[f"{ECS}_h"] / g[f"{ECS}_v"]).where(
+                        (g[f"{ECS}_h"] > FLOOR) & (g[f"{ECS}_v"] > FLOOR)))}
+    no_v = df[df.h & ~df.set_index(["Boornummer", "num", "insitu"]).index.isin(
+        m.set_index(["Boornummer", "num", "insitu"]).index)]
+    out["h_without_v_litho"] = sorted(no_v["litho"].dropna().unique().tolist())
+    return out
+
+
+def floor_check(df, pr):
+    """Is an ECs at the floor (10^-4 S/m, 'too slow sigma_s_3W') a very low ECs or a failed measurement?"""
+    sip1 = "SIP1_SurfCondQuadrat_Sigmas_q_S/m"
+    fl = df[ECS] <= FLOOR
+    out = {"rows": int(fl.sum()), "by_type": df.loc[fl, "Type_name"].value_counts().to_dict(),
+           "remarks": df.loc[fl, "Remarks"].fillna("").value_counts().to_dict()}
+    fi, fd = pr.ECs_insitu <= FLOOR, pr.ECs_disturbed <= FLOOR
+    out["pairs"] = {"insitu_only": int((fi & ~fd).sum()), "disturbed_only": int((fd & ~fi).sum()),
+                    "both": int((fi & fd).sum())}
+    # percentile of the twin's ECs within its lithoclass (disturbed, non-floor samples)
+    base = df[~df.insitu & ~df.h & (df[ECS] > FLOOR)]
+    one = pr[fi ^ fd].copy()
+    one["twin"] = np.where(fi[fi ^ fd], one.ECs_disturbed, one.ECs_insitu)
+    one = one.dropna(subset=["twin"])
+    pct = [float((base.loc[base.litho == l, ECS] < e).mean()) for l, e in zip(one.litho, one.twin)]
+    out["twin_percentiles"] = sorted(round(p, 2) for p in pct)
+    out["twin_ecs"] = sorted(float(x) for x in one.twin)
+    # independent indicator: SIP1 quadrature surface conductivity of the same sample
+    dist = df[df.Type_name == "FF_Disturbed"]
+    ok = (dist[ECS] > FLOOR) & (dist[sip1] > 0)
+    out["corr_ln_sip3_sip1q"] = float(np.corrcoef(np.log(dist.loc[ok, ECS]), np.log(dist.loc[ok, sip1]))[0, 1])
+    rows = {}
+    for lit in ["v", "kz", "zf", "zm", "zg"]:
+        a = dist.loc[(dist[ECS] <= FLOOR) & (dist.litho == lit), sip1].dropna()
+        b = dist.loc[(dist[ECS] > FLOOR) & (dist.litho == lit), sip1].dropna()
+        if len(a) >= 3:
+            rows[lit] = {"n_floor": int(len(a)), "sip1q_floor": float(a.median()), "n_other": int(len(b)),
+                         "sip1q_other": float(b.median()), "p_mwu": float(st.mannwhitneyu(a, b).pvalue)}
+    out["sip1q_by_litho"] = rows
+    return out
+
+
 def _style(ax):
     ax.grid(color=GRID, lw=0.6)
     ax.spines[["top", "right"]].set_visible(False)
@@ -121,7 +173,7 @@ def figure(pr, res, path):
                 gg = g[g.h == h]
                 if len(gg):
                     ax.scatter(gg[col_d], gg[col_i], s=30 if mk == "o" else 26, marker=mk, c=LITHO_COLOR.get(lit, INK2),
-                               edgecolors="white", linewidths=0.8, zorder=3)
+                               edgecolors=MARKER_EDGE, linewidths=0.4, zorder=3)
         ax.set(xscale="log", yscale="log", xlim=lim, ylim=lim)
         if col_i == "F_insitu":
             ticks = [2, 3, 4, 6, 10]
@@ -143,7 +195,7 @@ def figure(pr, res, path):
         for h, mk in [(False, "o"), (True, "D")]:
             gg = g[g.h == h]
             ax.scatter(j + rng.uniform(-0.18, 0.18, len(gg)), gg.lnF_ratio, s=24, marker=mk,
-                       c=[LITHO_COLOR.get(x, INK2) for x in gg.litho], edgecolors="white", linewidths=0.7, zorder=3)
+                       c=[LITHO_COLOR.get(x, INK2) for x in gg.litho], edgecolors=MARKER_EDGE, linewidths=0.4, zorder=3)
         med = res["lnF_ratio"]["by_borehole_sand_not_h"].get(b, {}).get("median")
         if med is not None:
             ax.plot([j - 0.3, j + 0.3], [med, med], color=INK, lw=2, zorder=4)
@@ -159,11 +211,11 @@ def figure(pr, res, path):
     ax.set_ylim(-0.6, 1.3)
     _style(ax)
     ax.grid(axis="x", visible=False)
-    ax.set_title("c  per borehole (bar = median of the sand pairs, _h pairs excluded)", fontsize=8.5, loc="left",
+    ax.set_title("c  per borehole (bar = median of the sand pairs, horizontal plugs excluded)", fontsize=8.5, loc="left",
                  color=INK)
     lith = [l for l in LITHO_COLOR if l in set(pr.loc[pr.lnF_ratio.notna(), "litho"])]
-    handles = [plt.Line2D([], [], ls="", marker="o", mfc=LITHO_COLOR[l], mec="white", ms=6, label=l) for l in lith]
-    handles += [plt.Line2D([], [], ls="", marker="D", mfc="white", mec=INK2, ms=5, label="_h pair"),
+    handles = [plt.Line2D([], [], ls="", marker="o", mfc=LITHO_COLOR[l], mec=MARKER_EDGE, mew=0.4, ms=6, label=l) for l in lith]
+    handles += [plt.Line2D([], [], ls="", marker="D", mfc="white", mec=INK2, ms=5, label="horizontal plug (_h)"),
                 plt.Line2D([], [], color=INK2, ls="--", lw=1, label="1:1 / no difference")]
     fig.legend(handles=handles, loc="outside lower center", ncol=len(handles), frameon=False, fontsize=7.5,
                handletextpad=0.3, columnspacing=1.0)
@@ -174,9 +226,11 @@ def figure(pr, res, path):
 def main():
     os.chdir(ROOT)
     OUT.mkdir(parents=True, exist_ok=True)
-    pr, n_insitu, _ = load_pairs()
+    pr, n_insitu, df = load_pairs()
     res = analyse(pr)
     res["insitu_samples"] = n_insitu
+    res["horizontal_vs_vertical"] = horizontal_vs_vertical(df)
+    res["floor"] = floor_check(df, pr)
     pr.to_csv(OUT / "insitu_pairs.csv", index=False)
     (OUT / "insitu_vs_disturbed.json").write_text(json.dumps(res, indent=2))
     figure(pr, res, OUT / "fig_insitu_pairs.png")

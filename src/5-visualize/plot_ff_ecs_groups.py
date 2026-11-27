@@ -24,10 +24,7 @@ sys.path.append(str(Path(__file__).resolve().parent))
 from ff_ecs_groups import FACIES_OF, build_groups  # noqa: E402
 
 FACIES_ORDER = ["marien", "fluviatiel", "glaciaal", "eolisch", "organisch"]
-FACIES_COLOR = {"marien": "#2a78d6", "fluviatiel": "#1baf7a", "glaciaal": "#6250d6",
-                "eolisch": "#eda100", "organisch": "#eb6834"}
-FACIES_TEXT = {"marien": "white", "fluviatiel": "#0b0b0b", "glaciaal": "white",
-               "eolisch": "#0b0b0b", "organisch": "#0b0b0b"}
+from style_colors import FACIES_COLOR, FACIES_TEXT  # noqa: E402
 INK, INK2, MUTED, BOX_EDGE, SURFACE, RULE = "#0b0b0b", "#52514e", "#8a8984", "#b9b8b2", "#fcfcfb", "#e6e5e0"
 
 LITHO_ROWS = [("v", "veen"), ("k", "klei"), ("kz", "kleiig zand, zandige\nklei en leem"),
