@@ -526,11 +526,20 @@ def build(c, gt, luts, cmp_, side):
         ["Lognormal fit (loc = 0)",
          f"μ_ln {bo['F_mu_ln']:.2f}, σ_ln {bo['F_sigma_ln']:.2f} (median {np.exp(bo['F_mu_ln']):.1f})"],
     ], "Formation factor of Boom Clay.", widths=[6.0, 10.4], align="ll")
-    R.p(f"The REGIS table gives NMRUBOk1 × k the generic k-[marien] statistics (F ≈ "
-        f"{np.exp(kmar.mean_dist_ff):.1f}, ECs ≈ {np.exp(kmar.mean_dist_surfcond):.2f} S/m), about a third "
-        "of this estimate, so chloride in Boom Clay is probably overestimated by about 2.5 times. Why the "
-        "apparent F is this high is still open: lower actual salinity, HEM smoothing over thin layers or "
-        "genuinely low porosity. boomseklei.py itself writes no output, fails on unpacking dist_ecs, and "
+    fact = 1.39
+    ecb = 10 / bo["rho_median"]
+    f_t, ecs_t = float(np.exp(kmar.mean_dist_ff)), float(np.exp(kmar.mean_dist_surfcond))
+    ecw_t = f_t * (ecb - 10 * ecs_t / fact)
+    cl_t = 0.36 * ecw_t * fact - 0.45
+    R.p(f"The REGIS table gives NMRUBOk1 × k the generic k-[marien] statistics (F ≈ {f_t:.1f}, ECs ≈ "
+        f"{ecs_t:.2f} S/m). At the median Boom Clay resistivity these give ECw ≈ {ecw_t:.1f} mS/cm at "
+        f"11 °C, about {cl_t:.0f} g/L Cl, against the 16 g/L of this estimate: the low F and the high ECs "
+        f"both lower the pore-water EC, so the table underestimates chloride in Boom Clay by about a "
+        f"factor {16 / cl_t:.0f}. This matches the low chloride in the HEM results. The estimate is "
+        "circular, however: F was derived by assuming 16 g/L, so it removes the low bias by construction. "
+        "Whether the pore water is that saline, or why the resistivity is this low otherwise (HEM "
+        "smoothing over thin layers, genuinely low porosity), is still open. boomseklei.py itself "
+        "writes no output, fails on unpacking dist_ecs, and "
         "with its cache present merges only 12 voxels because the HEM depths are not rounded; the values "
         "here were computed with that fixed.")
     R.h("5.3  Other avenues", 2)

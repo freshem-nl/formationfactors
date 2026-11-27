@@ -41,7 +41,7 @@ Section 7 lists four issues that matter for the Monte Carlo results. The most ur
 
 - The anthropogenic rows (`a`) are labelled `norm` but contain ln-space values, so they are sampled wrongly. This is fixed in the script, but the published CSV files still need to be regenerated.
 - Gravel and shells still have fixed values with zero spread.
-- Boom Clay gets generic marine clay statistics (*F* ≈ 3.4), while the HEM-based estimate is *F* ≈ 9.
+- Boom Clay gets generic marine clay statistics (*F* ≈ 3.4), while the HEM-based estimate is *F* ≈ 9. With the table values chloride in Boom Clay comes out about 4 times too low.
 
 ---
 
@@ -271,7 +271,7 @@ Results (rerun 27-11-2026, 86,888 voxels, median ρ = 2.61 Ωm):
 | F with ECs = 0.025 S/m | 9.0 |
 | Monte Carlo F | median 9.8, p5–p95 5.4–23.7; lognormal with loc = 0: μ_ln 2.33, σ_ln 0.45 |
 
-**Status.** This is not in the tables. In the REGIS v4 table `NMRUBOk1` × k gets `k-[marien]`, F ≈ 3.4 (geometric mean) and ECs ≈ 0.16 S/m. That is about a third of the Boom Clay estimate, so chloride in Boom Clay is probably overestimated by about 2.5×.
+**Status.** This is not in the tables. In the REGIS v4 table `NMRUBOk1` × k gets `k-[marien]`, F ≈ 3.4 (geometric mean) and ECs ≈ 0.16 S/m. At the median Boom Clay resistivity these give ECw ≈ 8.9 mS/cm at 11 °C, about 4 g/L Cl, against the 16 g/L of the estimate. The low F and the high ECs both lower the pore-water EC, so the table **underestimates** chloride in Boom Clay by about a factor 4, which matches the low chloride in the HEM results. The estimate is circular, though: F was derived by assuming 16 g/L, so it removes the low bias by construction.
 
 The script has three defects:
 
