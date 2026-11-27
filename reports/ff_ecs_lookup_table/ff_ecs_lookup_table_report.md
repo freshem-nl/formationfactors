@@ -273,6 +273,19 @@ Results (rerun 27-11-2026, 86,888 voxels, median ρ = 2.61 Ωm):
 
 **Status.** This is not in the tables. In the REGIS v4 table `NMRUBOk1` × k gets `k-[marien]`, F ≈ 3.4 (geometric mean) and ECs ≈ 0.16 S/m. At the median Boom Clay resistivity these give ECw ≈ 8.9 mS/cm at 11 °C, about 4 g/L Cl, against the 16 g/L of the estimate. The low F and the high ECs both lower the pore-water EC, so the table **underestimates** chloride in Boom Clay by about a factor 4, which matches the low chloride in the HEM results. The estimate is circular, though: F was derived by assuming 16 g/L, so it removes the low bias by construction.
 
+Example calculation at the median Boom Clay resistivity (2.61 Ωm). The chloride relation is the one in `boomseklei.py`; hem2chloride uses the area relations, which give somewhat different values.
+
+| Step | Formula | Table (k-[marien]) | Boom Clay estimate |
+|---|---|---|---|
+| Bulk EC | ECbulk = 10 / ρ | 10 / 2.61 = 3.84 mS/cm | same |
+| Formation factor | F | 3.36 | 8.99 |
+| Surface conductivity | ECs (25 °C) | 0.164 S/m | 0.025 S/m |
+| … at 11 °C in mS/cm | 10 · ECs / 1.39 | 1.18 mS/cm | 0.18 mS/cm |
+| Bulk EC minus ECs | ECbulk − ECs | 2.65 mS/cm | 3.66 mS/cm |
+| Pore-water EC (11 °C) | ECw = F · (ECbulk − ECs) | 8.9 mS/cm | 32.9 mS/cm |
+| Pore-water EC25 | EC25 = 1.39 · ECw | 12.4 mS/cm | 45.7 mS/cm |
+| **Chloride** | Cl = 0.36 · EC25 − 0.45 | **4.0 g/L** | **16.0 g/L** |
+
 The script has three defects:
 
 - The `# TODO: schrijf parameters weg` ("write parameters out") was never done, so no output file is written.

@@ -538,8 +538,31 @@ def build(c, gt, luts, cmp_, side):
         f"factor {16 / cl_t:.0f}. This matches the low chloride in the HEM results. The estimate is "
         "circular, however: F was derived by assuming 16 g/L, so it removes the low bias by construction. "
         "Whether the pore water is that saline, or why the resistivity is this low otherwise (HEM "
-        "smoothing over thin layers, genuinely low porosity), is still open. boomseklei.py itself "
-        "writes no output, fails on unpacking dist_ecs, and "
+        "smoothing over thin layers, genuinely low porosity), is still open. Table "
+        f"{R.tab_no + 1} works this out step by step.")
+    f_e, ecs_e = bo["F_int"], 0.025
+    steps = []
+    for lab_, f_, ecs_ in [("table", f_t, ecs_t), ("estimate", f_e, ecs_e)]:
+        ecs11 = 10 * ecs_ / fact
+        ecw11 = f_ * (ecb - ecs11)
+        ec25 = ecw11 * fact
+        steps.append({"F": f_, "ECs": ecs_, "ECs11": ecs11, "ECb-ECs": ecb - ecs11, "ECw11": ecw11,
+                      "EC25": ec25, "Cl": 0.36 * ec25 - 0.45})
+    T, E = steps
+    R.table(["Step", "Formula", "Table (k-[marien])", "Boom Clay estimate"], [
+        ["Bulk EC", "ECbulk = 10 / ρ", f"10 / {bo['rho_median']:.2f} = {ecb:.2f} mS/cm", "same"],
+        ["Formation factor", "F", f"{T['F']:.2f}", f"{E['F']:.2f}"],
+        ["Surface conductivity", "ECs (25 °C)", f"{T['ECs']:.3f} S/m", f"{E['ECs']:.3f} S/m"],
+        ["… at 11 °C in mS/cm", "10 · ECs / 1.39", f"{T['ECs11']:.2f} mS/cm", f"{E['ECs11']:.2f} mS/cm"],
+        ["Bulk EC minus ECs", "ECbulk − ECs", f"{T['ECb-ECs']:.2f} mS/cm", f"{E['ECb-ECs']:.2f} mS/cm"],
+        ["Pore-water EC (11 °C)", "ECw = F · (ECbulk − ECs)", f"{T['ECw11']:.1f} mS/cm", f"{E['ECw11']:.1f} mS/cm"],
+        ["Pore-water EC25", "EC25 = 1.39 · ECw", f"{T['EC25']:.1f} mS/cm", f"{E['EC25']:.1f} mS/cm"],
+        [("Chloride", "b"), "Cl = 0.36 · EC25 − 0.45", (f"{T['Cl']:.1f} g/L", "b"), (f"{E['Cl']:.1f} g/L", "b")],
+    ], f"Example calculation for Boom Clay at the median resistivity ({bo['rho_median']:.2f} Ωm), with the "
+       "table values and with the estimate (ECs = 0.025 S/m). The chloride relation is the one used in "
+       "boomseklei.py; hem2chloride uses the area relations, which give somewhat different values.",
+        widths=[3.6, 4.6, 4.1, 4.1], align="llrr")
+    R.p("boomseklei.py itself writes no output, fails on unpacking dist_ecs, and "
         "with its cache present merges only 12 voxels because the HEM depths are not rounded; the values "
         "here were computed with that fixed.")
     R.h("5.3  Other avenues", 2)
