@@ -21,6 +21,7 @@ import matplotlib
 
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
+import matplotlib.ticker  # noqa: E402
 import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
 import scipy.stats as st  # noqa: E402
@@ -191,6 +192,73 @@ def side_boom_clay(rng, N=1_000_000):
             "F_p95": float(np.percentile(Fd, 95)), "F_mu_ln": float(np.log(fsc)), "F_sigma_ln": float(fs)}
 
 
+def samples_info():
+    """The SIP3 + SIP5 samples with facies (basis of the tables), with SIP5 and floor flags."""
+    from ff_ecs_groups import FACIES_OF, STRAT
+    raw = pd.read_excel(FN_LAB, keep_default_na=False, na_values=["", " ", "NULL", "NaN"])
+    sip5_idx = raw.index[raw[ECS_COL].isna() & (raw["FF_SIP5"] == "Yes")]
+    df = load_samples(True)
+    df["facies"] = df[STRAT].map(FACIES_OF)
+    df = df.dropna(subset=["facies"]).copy()
+    df["sip5"] = df.index.isin(sip5_idx)
+    df["floor"] = df[ECS_COL] <= 1.01e-4
+    sand = df[LITHO].isin(["zf", "zm", "zg", "z"])
+    return {"df": df, "n_boreholes": int(df["Boornummer"].nunique()), "n_places": int(df["Plaats"].nunique()),
+            "top_min": float(df["SampleTop_m"].min()), "top_max": float(df["SampleTop_m"].max()),
+            "top_median": float(df["SampleTop_m"].median()), "share_sand": float(sand.mean()),
+            "bh_max_median": float(df.groupby("Boornummer")["SampleTop_m"].max().median()),
+            "n_deep": int((df.groupby("Boornummer")["SampleTop_m"].max() > 20).sum()),
+            "crosstab": pd.crosstab(df[LITHO], df["facies"])}
+
+
+def sip5_check(sm, luts35):
+    """SIP5 against SIP3 ECs in the same lithoclass and facies, and the effect on the table groups."""
+    df = sm["df"]
+    cells = []
+    for (lit, fac), g in df.groupby([LITHO, "facies"]):
+        a, b = g[~g.sip5], g[g.sip5]
+        if len(a) >= 3 and len(b) >= 3:
+            cells.append({"litho": lit, "facies": fac, "n3": len(a), "n5": len(b),
+                          "ecs3": float(np.exp(np.log(a[ECS_COL]).mean())),
+                          "ecs5": float(np.exp(np.log(b[ECS_COL]).mean()))})
+    ratios = [c_["ecs5"] / c_["ecs3"] for c_ in cells]
+    k = ["LITHOKLASSE_CD", "groepering_statistiek"]
+    t3 = pd.concat([read_lut(PUBLISHED_DIR / f"look_up_table_ff_ECs_{r}_v4_ln_SIP3.csv") for r in ["geotop", "regis"]])
+    t35 = pd.concat(luts35.values())
+    u3 = t3[t3.statistiek_literatuur == "statistiek"].drop_duplicates(k).set_index(k)
+    u35 = t35[t35.statistiek_literatuur == "statistiek"].drop_duplicates(k).set_index(k)
+    j = u3.join(u35, lsuffix="3", rsuffix="35", how="inner")
+    j = j[j.index.get_level_values(0) != "a"]
+    j["x"] = np.exp(j.mean_dist_surfcond35 - j.mean_dist_surfcond3)
+    groups = [{"group": idx[1], "n3": int(r.n3), "n35": int(r.n35), "F3": float(np.exp(r.mean_dist_ff3)),
+               "F35": float(np.exp(r.mean_dist_ff35)), "ECs3": float(np.exp(r.mean_dist_surfcond3)),
+               "ECs35": float(np.exp(r.mean_dist_surfcond35))}
+              for idx, r in j.sort_values("x", ascending=False).head(6).iterrows()]
+    km3, km35 = (u3.loc[("k", "k-[marien]")], u35.loc[("k", "k-[marien]")])
+
+    def cl(F, ecs, ecb, fact=1.39):
+        ecw = F * (ecb - 10 * ecs / fact)
+        return max(0.0, 0.36 * ecw * fact - 0.45) if ecw > 0 else 0.0
+    p3 = (float(np.exp(km3.mean_dist_ff)), float(np.exp(km3.mean_dist_surfcond)))
+    p35 = (float(np.exp(km35.mean_dist_ff)), float(np.exp(km35.mean_dist_surfcond)))
+    example = [{"ecb": e, "cl3": f"{cl(*p3, e):.1f}", "cl35": f"{cl(*p35, e):.1f}", "cl3_v": cl(*p3, e),
+                "cl35_v": cl(*p35, e)} for e in [1, 1.5, 2, 3, 4, 6]]
+    return {"cells": cells, "ratio_min": min(ratios), "ratio_max": max(ratios), "groups": groups,
+            "example": example, "fresh_up_to": 10 * p35[1] / 1.39 + 0.45 / (0.36 * 1.39 * p35[0]),
+            "n_boreholes": int(df.loc[df.sip5, "Boornummer"].nunique())}
+
+
+def run_insitu():
+    """Run the disturbed-versus-in-situ analysis (src/4-analyze) and return its summary."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("analyze_insitu_vs_disturbed",
+                                                  ROOT / "src/4-analyze/analyze_insitu_vs_disturbed.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    mod.main()
+    return json.loads((REP / "insitu_vs_disturbed.json").read_text())
+
+
 def side_avenues(recompute=False):
     fn = REP / "side_avenues.json"
     if fn.exists() and not recompute:
@@ -211,6 +279,47 @@ def _style(ax):
     ax.spines[["top", "right", "left"]].set_visible(False)
     ax.tick_params(labelsize=8, colors=INK2, length=0)
     ax.xaxis.label.set_color(INK2)
+
+
+LITHO_COLOR = {"v": "#ee7fac", "k": "#257de0", "kz": "#00b894", "zf": "#f2a600", "zm": "#f47230",
+               "zg": "#6a4ce2", "z": "#008a17", "sch": "#ec4647"}
+
+
+def fig_samples(sm, path):
+    """F against ECs of the samples, coloured by lithoclass (a) and facies (b)."""
+    df = sm["df"]
+    fac_color = plot_ff_ecs_groups.FACIES_COLOR
+    fig, axes = plt.subplots(1, 2, figsize=(7.4, 3.9), sharey=True, constrained_layout=True)
+    for ax, col, colors, title in [(axes[0], LITHO, LITHO_COLOR, "a  by lithoclass"),
+                                   (axes[1], "facies", fac_color, "b  by facies")]:
+        order = [k for k in colors if k in set(df[col])]
+        for k in order:
+            g = df[df[col] == k]
+            for sip5, mk in [(False, "o"), (True, "^")]:
+                gg = g[(g.sip5 == sip5) & ~g.floor]
+                ax.scatter(gg[FF_COL], gg[ECS_COL], s=18 if mk == "o" else 22, marker=mk, c=colors[k],
+                           edgecolors="white", linewidths=0.6, zorder=3, label=k if not sip5 else None)
+                gf = g[(g.sip5 == sip5) & g.floor]
+                ax.scatter(gf[FF_COL], gf[ECS_COL], s=18 if mk == "o" else 22, marker=mk, facecolors="none",
+                           edgecolors=colors[k], linewidths=1.0, zorder=3)
+        ax.axhline(1e-4, color=GRID, lw=0.8, zorder=1)
+        ax.text(14.5, 1.15e-4, "ECs floor", fontsize=7, color=INK2, ha="right", va="bottom")
+        ax.set(xscale="log", yscale="log", xlim=(1, 15), ylim=(5e-5, 1.5))
+        ticks = [1, 2, 3, 5, 10]
+        ax.xaxis.set_major_locator(matplotlib.ticker.FixedLocator(ticks))
+        ax.xaxis.set_major_formatter(matplotlib.ticker.FixedFormatter([str(t) for t in ticks]))
+        ax.xaxis.set_minor_formatter(matplotlib.ticker.NullFormatter())
+        ax.set_xlabel("formation factor F [-]", fontsize=8.5)
+        ax.grid(color=GRID, lw=0.6)
+        ax.spines[["top", "right"]].set_visible(False)
+        ax.tick_params(labelsize=8, colors=INK2)
+        ax.xaxis.label.set_color(INK2)
+        ax.set_title(title, fontsize=8.5, loc="left", color=INK)
+        ax.legend(fontsize=7, frameon=False, loc="upper center", bbox_to_anchor=(0.5, -0.17), ncol=8,
+                  handletextpad=0.1, columnspacing=0.7, markerscale=1.1)
+    axes[0].set_ylabel("surface conductivity ECs [S/m]", fontsize=8.5, color=INK2)
+    fig.savefig(path, dpi=200, facecolor="white")
+    plt.close(fig)
 
 
 def fig_distributions(gt, path):
@@ -283,7 +392,7 @@ def fig_side(side, gt, path):
 # document
 # ---------------------------------------------------------------------------------------------
 
-def build(c, gt, luts, cmp_, side):
+def build(c, gt, luts, cmp_, side, samples, insitu, sip5):
     R = Report()
     s35, s3 = c["sip35"], c["sip3"]
     sg, gr, bo = side["shells"], side["gravel"], side["boom"]
@@ -315,6 +424,12 @@ def build(c, gt, luts, cmp_, side):
          "distributions, but the "
          "tables still use fixed values for shells and gravel and the generic marine clay "
          f"(F ≈ {np.exp(kmar.mean_dist_ff):.1f}) for Boom Clay."],
+        [("SIP5: ", "b"), "SIP5 ECs is several times SIP3 ECs in the same lithoclass and facies, and doubles "
+         "ECs in the marine groups of the SIP3 + SIP5 tables. At low to moderate bulk EC this lowers chloride "
+         "in marine clay; check with the lab before relying on it."],
+        [("Disturbed versus in situ: ", "b"), "the tables use disturbed samples. In-situ twins at five "
+         "boreholes show F about 5 % higher in sand and no ECs offset. No correction is proposed yet; clay "
+         "may differ by a factor of about two and needs more pairs."],
         [("Fixed: ", "b"), "anthropogenic rows were labelled norm while holding ln-space values, and "
          "deterministic hem2chloride runs used ln F as F. Both are fixed in the code; the published "
          "CSV files still carry the first error."],
@@ -332,11 +447,13 @@ def build(c, gt, luts, cmp_, side):
     R.p("F and ECs are drawn per stratigraphic unit and lithoclass from two look-up tables, one for "
         f"GeoTOP ({ng} units × 9 lithoclasses = {len(luts['geotop'])} rows) and one for REGIS "
         f"({nr} × 9 = {len(luts['regis'])} rows). This note documents how those tables were made "
-        "(Chapters 2–4), the side avenues for lithologies without enough samples (Chapter 5), how to "
-        "rebuild them (Chapter 6) and the issues that matter for the Monte Carlo (Chapter 7).")
+        "(Chapters 2–5), including checks of the measurements (Chapter 3), the side "
+        "avenues for lithologies without enough samples (Chapter 6), how to rebuild the tables "
+        "(Chapter 7) and the issues that matter for the Monte Carlo (Chapter 8).")
 
     # --- 2 data ---------------------------------------------------------------------------
-    R.h("2  Input data")
+    R.h("2  Input data and samples")
+    R.h("2.1  Sources and selection", 2)
     R.table(["Item", "Source"], [
         ["F, ECs, lithoclass, stratigraphy", "data/3-input/lab_results/20260304_tbl20_WPchloride_FFdata.xlsx"],
         ["Cementation exponent m, grain size", "data/3-input/lab_results/20260126_tbl05_Measurementdata_Full.xlsx"],
@@ -373,12 +490,163 @@ def build(c, gt, luts, cmp_, side):
         "this mapping, so both must agree. Units without a facies there are labelled overig and get "
         "the lithoclass statistics.")
 
-    # --- 3 pipeline ------------------------------------------------------------------------
-    R.h("3  Pipeline")
-    R.p("Three scripts make the tables (Sections 3.2 and 3.3); Section 3.1 covers the checks and "
+    # --- 2.2 the samples --------------------------------------------------------------------
+    sm = samples
+    R.h("2.2  The samples", 2)
+    R.p(f"The {s35['n_facies']} samples behind the tables come from {sm['n_boreholes']} boreholes at "
+        f"{sm['n_places']} places. Most boreholes are shallow: half of them reach no deeper than "
+        f"{sm['bh_max_median']:.0f} m, and the median sample depth is {sm['top_median']:.0f} m below the surface. "
+        f"{sm['n_deep']} boreholes go deeper than 20 m, the deepest to {sm['top_max']:.0f} m. Sand dominates: {sm['share_sand']:.0%} of the samples are zf, zm, "
+        f"zg or unspecified sand. Table {R.tab_no + 1} gives the numbers per lithoclass and facies.")
+    fac_cols = ["marien", "fluviatiel", "glaciaal", "eolisch", "organisch"]
+    ct = sm["crosstab"]
+    rows = []
+    for lit in [l for l in ["v", "k", "kz", "zf", "zm", "zg", "z", "sch"] if l in ct.index]:
+        rows.append([lit] + [str(int(ct.loc[lit].get(f, 0))) or "0" for f in fac_cols] + [(str(int(ct.loc[lit].sum())), "b")])
+    rows.append([("total", "b")] + [(str(int(ct[f].sum())) if f in ct else "0", "b") for f in fac_cols]
+                + [(str(int(ct.values.sum())), "b")])
+    R.table(["Lithoclass"] + fac_cols + ["total"], rows,
+            "Samples per lithoclass and facies (SIP3 + SIP5, basis of the tables).",
+            widths=[2.4, 2.2, 2.2, 2.2, 2.2, 2.2, 2.0], align="lrrrrrr")
+    fig_samples_no = R.figure(REP / "fig_samples.png",
+             "The samples in F–ECs space, coloured by lithoclass (a) and by facies (b). Triangles: SIP5 "
+             f"values used where SIP3 is missing. Open symbols at the bottom: the {c['floor']} samples whose ECs "
+             "could not be determined (\"too slow σs_3W\") and are set to the reporting floor of 10⁻⁴ S/m.",
+             width=16.2)
+    R.bullets([
+        f"Peat (v) has the lowest F (median about {np.exp(gt[gt.g == 'v'].iloc[0].mean_dist_ff):.1f}), clay (k) "
+        f"follows (about {np.exp(gt[gt.g == 'k'].iloc[0].mean_dist_ff):.1f}); the sands cluster at F ≈ 4–6.",
+        "ECs spans almost three orders of magnitude within each lithoclass. Facies sorts it better than "
+        "lithoclass: marine samples sit high, eolian and glacial samples low (panel b).",
+        f"The ECs floor values ({c['floor']} samples) lie well below the rest. In ln-space they pull the "
+        "means down and widen the spreads.",
+    ])
+
+    # --- 3 disturbed vs in situ ---------------------------------------------------------------
+    iv = insitu
+    fr, er = iv["lnF_ratio"], iv["lnECs_ratio"]
+    pct = lambda x: f"{100 * (np.exp(x) - 1):+.0f} %"  # noqa: E731
+    R.h("3  Measurement checks")
+    R.p("Two checks on the measurements behind the tables: disturbed against in-situ samples (Section 3.1) "
+        "and the SIP5 values that fill the gaps in SIP3 (Section 3.2).")
+    R.h("3.1  Disturbed versus in-situ samples", 2)
+    R.p(f"The tables use only disturbed samples. At {len(iv['boreholes'])} of the {sm['n_boreholes']} "
+        f"boreholes ({', '.join(iv['places'])}) the lab also measured {iv['insitu_samples']} in-situ "
+        "samples: intact cores, the closest to the sediment as it lies in the ground. Every in-situ sample "
+        f"(Fi###) has a disturbed twin from the same interval (Fd###), giving {iv['pairs']} pairs, "
+        f"{iv['pairs_F']} with F and {iv['pairs_ECs']} with ECs for both (pairs with an ECs floor value "
+        f"left out). {iv['pairs_h']} pairs are of the type _h (FF_inSitu_h / FF_Disturbed_h); what _h "
+        "stands for is not documented in the lab table, so they are reported separately.")
+    rows = []
+
+    def row(label, key_f, key_e=None):
+        a, b = key_f, key_e if key_e is not None else key_f
+        fp = f"{a['p_wilcoxon']:.3f}" if "p_wilcoxon" in a else "–"
+        ep = f"{b['p_wilcoxon']:.2f}" if "p_wilcoxon" in b else "–"
+        return [label, str(a["n"]), pct(a["median"]) if a["n"] else "–", fp,
+                str(b["n"]), pct(b["median"]) if b["n"] else "–", ep]
+    rows.append(row(("all pairs", "b"), fr["all"], er["all"]))
+    rows.append(row("pairs without _h", fr["not_h"], er["not_h"]))
+    rows.append(row("sand pairs without _h", fr["sand_not_h"], er["sand_not_h"]))
+    rows.append(row("_h pairs", fr["h"], er["h"]))
+    for lit in ["k", "kz", "zf", "zm", "zg"]:
+        rows.append(row(f"lithoclass {lit}", fr["by_litho"].get(lit, {"n": 0}), er["by_litho"].get(lit, {"n": 0})))
+    R.table(["Pairs", "n (F)", "F in situ vs disturbed", "p", "n (ECs)", "ECs in situ vs disturbed", "p"], rows,
+            "Difference between in-situ and disturbed samples: median of ln(in situ / disturbed), shown as a "
+            "percentage, with the p-value of a Wilcoxon signed-rank test.",
+            widths=[4.2, 1.4, 2.6, 1.4, 1.6, 2.8, 1.4], align="lrrrrrr")
+    R.figure(REP / "fig_insitu_pairs.png",
+             "In-situ against disturbed F (a) and ECs (b), and ln(F in situ / F disturbed) per borehole (c). "
+             "Diamonds: _h pairs.", width=16.2)
+    bh = fr["by_borehole_sand_not_h"]
+    pos = [b for b, d in bh.items() if d["median"] > 0]
+    neg = [b for b, d in bh.items() if d["median"] <= 0]
+    R.p(("What the pairs show", "b"))
+    R.bullets([
+        [("F is slightly higher in situ. ", "b"), f"For sand the median difference is "
+         f"{pct(fr['sand_not_h']['median'])} (p = {fr['sand_not_h']['p_wilcoxon']:.3f}). That fits the physics: "
+         "repacking a sample loosens it, so the porosity rises and F falls."],
+        [("The offset is not the same everywhere. ", "b"), f"It is positive at {len(pos)} boreholes ("
+         + ", ".join(f"{b} {pct(bh[b]['median'])}" for b in pos) + f") and slightly negative at {len(neg)} ("
+         + ", ".join(f"{b} {pct(bh[b]['median'])}" for b in neg) + "). With five boreholes the cause cannot be "
+         "separated from the sediment, the sampling or the lab batch."],
+        [("ECs shows no offset, but a large scatter. ", "b"), f"Median difference {pct(er['all']['median'])} "
+         f"(p = {er['all']['p_wilcoxon']:.2f}), yet a standard deviation of {er['all']['sd']:.2f} in ln ECs between "
+         f"twins, about σ_ln {iv['single_sd_lnECs']:.2f} per measurement. That is a sizeable part of the ECs "
+         "spread within the groups (σ_ln 1–3). For F the twins agree to about σ_ln "
+         f"{iv['single_sd_lnF_not_h']:.2f} per measurement, against σ_ln 0.2–0.4 within the groups."],
+        [("Clay may be the exception. ", "b"), f"The three _h clay pairs (URTY-k and PENI-k, borehole B06D1220) "
+         "have disturbed F of 2.1–2.8 against 4.9–7.1 in situ, a factor of about two. The two other clay pairs "
+         "differ by +33 % and −10 %. Disturbing a clay destroys its structure, so a larger effect is plausible, "
+         "but five pairs, three of them of the undocumented _h type, are too few to quantify it."],
+    ])
+    R.p(("Include, correct or leave as is?", "b"))
+    R.bullets([
+        [("Do not add the in-situ samples to the statistics. ", "b"), "They repeat intervals that are already "
+         "in the data set, so they would count five boreholes twice, and they measure a slightly different "
+         "thing. Replacing the disturbed twin by the in-situ value would mix two populations for about a fifth "
+         "of the samples, for very little gain."],
+        [("Do not correct the disturbed F for now. ", "b"), f"An offset of {pct(fr['sand_not_h']['median'])} in "
+         "sand is small next to the spread within the groups (σ_ln 0.2–0.3, i.e. about a fifth of one standard "
+         "deviation). It would shift the median chloride by roughly the same 5 %. It is also not consistent "
+         "between boreholes, so a single factor would claim a precision the data do not have."],
+        [("Do test it. ", "b"), "Run the Monte Carlo once with F of the sand groups raised by 5 % "
+         "(mean_dist_ff + 0.05) to see whether it matters for the chloride classes. If it does, the "
+         "correction is cheap to add."],
+        [("Clarify and extend the clay pairs. ", "b"), "Find out what _h means. If disturbed clay F really is "
+         "about half of the in-situ value, the clay F in the tables is too low and clay chloride too low by a "
+         "similar factor, which would matter more than the sand offset. A handful of extra in-situ clay pairs "
+         "from different formations would settle it."],
+        [("Use the twins as a measurement-error estimate. ", "b"), "The scatter between twins shows that the "
+         "spreads in the tables are partly measurement noise. The tables are therefore conservative (too wide "
+         "rather than too narrow), which is acceptable for the Monte Carlo."],
+    ])
+
+    # --- 3.2 SIP5 versus SIP3 ---------------------------------------------------------------
+    s5 = sip5
+    R.h("3.2  SIP5 versus SIP3", 2)
+    R.p(f"The SIP3 + SIP5 tables use SIP5 F and ECs for the {c['sip5_fill']} samples without a SIP3 result. "
+        f"These come from {s5['n_boreholes']} boreholes, mostly Holocene marine units (NAWO, NAWA). No sample "
+        "was measured with both methods, so the two cannot be compared on the same material. Within the same "
+        f"lithoclass and facies, however, the SIP5 ECs is {s5['ratio_min']:.0f} to {s5['ratio_max']:.0f} times "
+        f"the SIP3 ECs (Table {R.tab_no + 1}; the triangles in Figure {fig_samples_no}). Eolian sand with ECs of about 0.2 S/m is "
+        "physically implausible, which points to a difference between the methods rather than in the sediment.")
+    R.table(["Lithoclass", "Facies", "n SIP3", "n SIP5", "ECs SIP3 (S/m)", "ECs SIP5 (S/m)", "ratio"],
+            [[r["litho"], r["facies"], str(r["n3"]), str(r["n5"]), f"{r['ecs3']:.4f}", f"{r['ecs5']:.3f}",
+              f"{r['ecs5'] / r['ecs3']:.0f}×"] for r in s5["cells"]],
+            "Geometric mean ECs of SIP3 and SIP5 samples in the same lithoclass and facies (disturbed samples "
+            "of the table set).", widths=[2.2, 2.4, 1.6, 1.6, 2.8, 2.8, 1.6], align="llrrrrr")
+    g = s5["groups"]
+    R.p("Adding SIP5 therefore doubles ECs in the marine groups and raises their F (Table "
+        f"{R.tab_no + 1}). The two act in opposite directions, and at a low or moderate bulk EC the higher "
+        f"ECs wins: Table {R.tab_no + 2} works this out for marine clay.")
+    R.table(["Group", "n SIP3 → SIP3+SIP5", "F", "ECs (S/m)"],
+            [[r["group"], f"{r['n3']} → {r['n35']}", f"{r['F3']:.2f} → {r['F35']:.2f}",
+              f"{r['ECs3']:.3f} → {r['ECs35']:.3f} ({r['ECs35'] / r['ECs3']:.1f}×)"] for r in g],
+            "Groups of the look-up tables that change most when SIP5 is added (medians; published v4 SIP3 and "
+            "SIP3 + SIP5 tables).", widths=[5.0, 3.4, 3.4, 4.6], align="lrrr")
+    R.table(["Bulk EC (mS/cm)", "Cl with SIP3 table (g/L)", "Cl with SIP3+SIP5 table (g/L)"],
+            [[f"{e['ecb']:g}", e["cl3"], e["cl35"]] for e in s5["example"]],
+            "Chloride of marine clay (k-[marien], medians) at a few bulk EC values (11 °C), with "
+            "ECw = F·(ECbulk − ECs), EC25 = 1.39·ECw and Cl = 0.36·EC25 − 0.45; a negative ECw is shown as "
+            "fresh (≈ 0).", widths=[4.0, 5.0, 5.0], align="rrr")
+    e2 = {e["ecb"]: e for e in s5["example"]}
+    R.p("With the SIP3 + SIP5 table, marine clay is fresh up to a bulk EC of about "
+        f"{s5['fresh_up_to']:.1f} mS/cm; at 2 mS/cm it gives {e2[2]['cl35_v']:.1f} against "
+        f"{e2[2]['cl3_v']:.1f} g/L with the SIP3 table, at 4 mS/cm {e2[4]['cl35_v']:.1f} against "
+        f"{e2[4]['cl3_v']:.1f} g/L. This may be part of "
+        "the low chloride seen in the HEM results in marine clay, next to the Boom Clay case of Section 6.2.")
+    R.p(("Recommendation. ", "b"), "Ask the lab whether SIP5 and SIP3 surface conductivities are comparable "
+        "(salinity steps, frequency, fit). Until that is settled, run the Monte Carlo with the SIP3-only "
+        "tables as well. The published look_up_table_ff_ECs_*_v4_ln_SIP3.csv files exist for that, and "
+        "comparing the two runs shows how much the choice matters.")
+
+    # --- 4 pipeline ------------------------------------------------------------------------
+    R.h("4  Pipeline")
+    R.p("Three scripts make the tables (Sections 4.2 and 4.3); Section 4.1 covers the checks and "
         "explorations that shaped the choices. The scripts run from the repository root and write to "
         "data/4-output/ff_ecs_uncertainty/, or to its SIP3_SIP5_combined/ folder when SIP5 = True.")
-    R.h("3.1  Checks and exploration", 2)
+    R.h("4.1  Checks and exploration", 2)
     R.bullets([
         [("Lab results. ", "b"), "check_calculation_FormationFactor_SurfaceCond.py refits F and ECs "
          "per sample from the three SIP3 measurements (ln σ′ = ln(a σw + b): F = 1/a, ECs = b). "
@@ -392,7 +660,7 @@ def build(c, gt, luts, cmp_, side):
          "closer to normal, so all statistics are computed on ln F and ln ECs (natural log since "
          "26 August 2026; log10 before)."],
     ])
-    R.h("3.2  Statistics per lithoclass, facies and stratigraphy", 2)
+    R.h("4.2  Statistics per lithoclass, facies and stratigraphy", 2)
     R.p("stat_analysis_ff_surfcond_lithofacies.py tests F and ECs with Kruskal–Wallis and Dunn post-hoc "
         "tests (Benjamini–Hochberg, α = 0.1, groups with n ≥ 5) per lithoclass, per facies within a "
         "lithoclass and per lithoclass within a facies. Facies that do not differ significantly were "
@@ -405,7 +673,7 @@ def build(c, gt, luts, cmp_, side):
         ["zm", "eolisch + fluviatiel + glaciaal; marien"],
         ["k, v, zg", "one facies each with n ≥ 5 (marien, organisch, fluviatiel)"],
     ], "Facies groups per lithoclass.", widths=[3.0, 13.4], align="ll")
-    R.h("3.3  Assembly of the look-up table", 2)
+    R.h("4.3  Assembly of the look-up table", 2)
     R.p("look_up_table_monte_carlo.py combines every GeoTOP and REGIS unit with the 9 lithoclasses "
         "(a 0, v 1, k 2, kz 3, zf 5, zm 6, zg 7, g 8, sch 9). A unit code is matched to the sample codes "
         "by stripping a leading NU, then trailing digits and lower-case letters (NUNAWA1 → NAWA, "
@@ -420,7 +688,7 @@ def build(c, gt, luts, cmp_, side):
          "normal); anthropogenic (a) copies the generic zm row, distribution type included."],
     ], style="List Number")
     R.p("The table is split into GeoTOP (unit_nr 0 or ≥ 1000) and REGIS (1–999) and written with a "
-        "second header row holding the units. Figure 1 shows the resulting groups.")
+        f"second header row holding the units. Figure {R.fig_no + 1} shows the resulting groups.")
     R.figure(REP / "fig_groups.png",
              "Statistical groups per lithoclass in the order of priority: stratigraphy-specific groups, "
              "facies groups and the remaining facies that get the lithoclass statistics (SIP3 + SIP5). "
@@ -434,7 +702,7 @@ def build(c, gt, luts, cmp_, side):
     ], "Versions of the look-up tables (newest first).", widths=[5.0, 2.4, 9.0], align="lll")
 
     # --- 4 contents ------------------------------------------------------------------------
-    R.h("4  Contents of the tables")
+    R.h("5  Contents of the tables")
     R.p("Columns: unit_cd, unit_nr, facies, LITHOKLASSE_CD, Lithoklasse_naam, lithoclass_id, "
         "strat_short_name, strat_match, mean_dist_ff, std_dist_ff, mean_dist_surfcond, "
         "std_dist_surfcond, dist_type, statistiek_literatuur, groepering_statistiek, n. The second row "
@@ -478,13 +746,13 @@ def build(c, gt, luts, cmp_, side):
     ])
 
     # --- 5 side avenues -------------------------------------------------------------------
-    R.h("5  Side avenues")
+    R.h("6  Side avenues")
     R.p("For shells, gravel and Boom Clay there are too few or no lab samples. Their distributions were "
         "derived separately (Figure 3) but are not yet in the v4 tables.")
     R.figure(REP / "fig_side.png",
              "Formation factor distributions of the side avenues (blue, lognormal fit) against the value "
              "the v4 tables use now (orange).", width=16.2)
-    R.h("5.1  Shells and gravel", 2)
+    R.h("6.1  Shells and gravel", 2)
     m = side["m"]
     R.p("mc_propagation_shellsgravel.py propagates the uncertainty of porosity φ and cementation exponent "
         "m through Archie's law:")
@@ -508,7 +776,7 @@ def build(c, gt, luts, cmp_, side):
     sch = c.get("sch")
     R.p("Using sand m for shells and gravel is an assumption; shells may have a higher m. "
         + (f"The only shell sample (OOSP) has F = {sch['F']:.2f} and ECs = {sch['ECs']:.3f} S/m." if sch else ""))
-    R.h("5.2  Boom Clay", 2)
+    R.h("6.2  Boom Clay", 2)
     R.p("There are no Boom Clay samples. boomseklei.py infers F from the HEM resistivity of the "
         f"{n(bo['n_voxels'])} Monte Carlo voxels in REGIS NMRUBOk1 in pilot area Zeeland Zuid C3 "
         f"(median ρ = {bo['rho_median']:.2f} Ωm), assuming saline pore water of 16 g/L Cl. With "
@@ -565,7 +833,7 @@ def build(c, gt, luts, cmp_, side):
     R.p("boomseklei.py itself writes no output, fails on unpacking dist_ecs, and "
         "with its cache present merges only 12 voxels because the HEM depths are not rounded; the values "
         "here were computed with that fixed.")
-    R.h("5.3  Other avenues", 2)
+    R.h("6.3  Other avenues", 2)
     R.bullets([
         [("FRESHEM-Zeeland table ", "b"), "(look_up_table_monte_carlo_FF_ECs_FRESHEM_zeeland.py): the same "
          "skeleton with the old Zeeland lithoclass values, as a reference run."],
@@ -579,7 +847,7 @@ def build(c, gt, luts, cmp_, side):
     ])
 
     # --- 6 reproducibility ------------------------------------------------------------------
-    R.h("6  Reproducibility")
+    R.h("7  Reproducibility")
     R.table(["Step", "Script", "Output"], [
         ["1", "src/4-analyze/stat_analysis_ff_surfcond_lithofacies.py", "litho_ and lithofacies_for_monte_carlo.csv"],
         ["2", "src/4-analyze/stat_analysis_ff_surfcond_lithostrat.py", "median_mean_std_stratlitho_manual_groups.csv"],
@@ -606,7 +874,7 @@ def build(c, gt, luts, cmp_, side):
     ])
 
     # --- 7 issues --------------------------------------------------------------------------
-    R.h("7  Issues and recommendations")
+    R.h("8  Issues and recommendations")
     R.bullets([
         [("Anthropogenic rows — fixed in the code. ", "b"), "They hold the ln-space zm statistics but were "
          "labelled norm, so hem2chloride drew F ≈ 1.6 instead of about 4.9 and mostly negative ECs. The "
@@ -615,12 +883,17 @@ def build(c, gt, luts, cmp_, side):
         [("Deterministic hem2chloride runs — fixed. ", "b"), "Without random sampling the mean column "
          "was used as is, so ln F was used as F. The deterministic branch now follows dist_type: norm rows "
          "use the mean, lognorm rows the median exp(mean_ln)."],
-        [("Gravel and shells: ", "b"), f"replace the fixed values by the lognormals of Section 5.1 (shells "
+        [("Gravel and shells: ", "b"), f"replace the fixed values by the lognormals of Section 6.1 (shells "
          f"μ_ln {sg['F_mu_ln']:.2f}, σ_ln {sg['F_sigma_ln']:.2f}; gravel μ_ln {gr['F_mu_ln']:.2f}, "
          f"σ_ln {gr['F_sigma_ln']:.2f})."],
         [("Boom Clay: ", "b"), f"add a REGIS row for NMRUBOk1 × k (F μ_ln {bo['F_mu_ln']:.2f}, σ_ln "
          f"{bo['F_sigma_ln']:.2f}; ECs μ_ln {bo['ECs_mu_ln']:.2f}, σ_ln {bo['ECs_sigma_ln']:.2f}) once the "
          "high apparent F is understood, and fix boomseklei.py."],
+        [("Disturbed versus in situ: ", "b"), "test a 5 % higher sand F in the Monte Carlo, find out what "
+         "_h means, and measure more in-situ clay pairs (Section 3.1)."],
+        [("SIP5 surface conductivity: ", "b"), "SIP5 ECs is several times SIP3 ECs for the same lithoclass "
+         "and facies; check with the lab and run the Monte Carlo with the SIP3-only tables as well "
+         "(Section 3.2)."],
         [("ECs floor values: ", "b"), "treat the samples at 10⁻⁴ S/m as censored or exclude them, and "
          "document the choice."],
         [("Independent F and ECs: ", "b"), "acceptable for now; the copulas and covariances allow joint "
@@ -636,6 +909,7 @@ def build(c, gt, luts, cmp_, side):
         ["Lab checks", "src/4-analyze/check_calculation_FormationFactor_SurfaceCond.py, "
                        "check_revil_results_20172026.py, notebooks/Revil_4point_6point_*.ipynb"],
         ["Relevance along flight lines", "src/1-prepare/analyze_geology_flightlines.py"],
+        ["Disturbed versus in situ", "src/4-analyze/analyze_insitu_vs_disturbed.py"],
         ["Statistics", "src/4-analyze/stat_analysis_ff_surfcond_{lithofacies,lithostrat}.py"],
         ["Look-up table", "src/4-analyze/look_up_table_monte_carlo.py"],
         ["Shells and gravel", "src/1-prepare/mc_propagation_shellsgravel.py"],
@@ -678,7 +952,11 @@ def main():
     plot_ff_ecs_groups.main(sip5=True, out=REP / "fig_groups.png")
     fig_distributions(gt, REP / "fig_distributions.png")
     fig_side(side, gt, REP / "fig_side.png")
-    R = build(c, gt, luts, cmp_, side)
+    samples = samples_info()
+    fig_samples(samples, REP / "fig_samples.png")
+    insitu = run_insitu()
+    sip5 = sip5_check(samples, luts)
+    R = build(c, gt, luts, cmp_, side, samples, insitu, sip5)
     R.save(OUT)
     print(f"written {OUT}")
     if a.pdf:

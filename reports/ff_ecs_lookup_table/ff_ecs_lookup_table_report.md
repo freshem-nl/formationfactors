@@ -88,6 +88,35 @@ Lab columns used:
 
 The facies of the GeoTOP and REGIS *units* comes from the "JanG" tables, not from this mapping. The two have to agree for the facies statistics to land on the right units. Units with no facies in those tables are labelled `overig` and fall back to lithoclass statistics.
 
+### The samples
+
+The 353 samples behind the tables come from 52 boreholes at 41 places. Half of the boreholes reach no deeper than 5 m; 7 go deeper than 20 m, the deepest to 230 m. 56 % of the samples are sand. Figure `fig_samples.png` shows them in F–ECs space by lithoclass and by facies. Peat has the lowest F (about 2.2), clay follows (about 3.4) and the sands cluster at F ≈ 4–6. ECs spans almost three orders of magnitude within a lithoclass, and facies sorts it better than lithoclass: marine samples are high, eolian and glacial ones low. The 31 samples with "too slow σs_3W" have no measured ECs and are set to the floor of 10⁻⁴ S/m.
+
+### Measurement check 1: disturbed versus in situ
+
+At 5 boreholes (Sumar, Sint-Annen, Werkendam, Bergen op Zoom, Kruisland) the lab also measured 86 in-situ cores. Each has a disturbed twin from the same interval (Fi### ↔ Fd###), giving 79 pairs. Analysis: `src/4-analyze/analyze_insitu_vs_disturbed.py`, figure `fig_insitu_pairs.png`.
+
+| Pairs | n (F) | F in situ vs disturbed | p | n (ECs) | ECs in situ vs disturbed | p |
+|---|---|---|---|---|---|---|
+| all | 74 | +5 % | 0.010 | 65 | +1 % | 0.65 |
+| sand, without _h | 53 | +5 % | 0.006 | 45 | +5 % | 0.35 |
+| _h pairs | 9 | +10 % | 0.098 | 8 | +17 % | 0.84 |
+| clay (k) | 5 | +78 % | 0.125 | 5 | +15 % | 0.62 |
+
+- **F is about 5 % higher in situ in sand.** This fits the physics: repacking loosens the sample, porosity rises, F falls. The offset differs between boreholes, though: +7 % and +12 % at Sumar and Sint-Annen, −2 % to −6 % at the other three.
+- **ECs shows no offset**, but twins scatter by σ_ln ≈ 0.38 per measurement, a sizeable part of the ECs spread within groups.
+- **Clay may differ by a factor of about two.** The three `_h` clay pairs at Sumar have disturbed F 2.1–2.8 against 4.9–7.1 in situ. What `_h` means is not documented.
+
+**Recommendation:**
+- Do not add the in-situ samples, because they repeat intervals already in the data.
+- Do not correct the disturbed F yet. The 5 % is about a fifth of the within-group spread and is not consistent between boreholes.
+- Test a 5 % higher sand F in the Monte Carlo.
+- Clarify `_h` and measure more in-situ clay pairs.
+
+### Measurement check 2: SIP5 versus SIP3
+
+The 72 SIP5 samples (9 boreholes, mostly NAWO/NAWA) have ECs 3 to 67 times higher than SIP3 samples of the same lithoclass and facies. For example, marine clay is 0.35 against 0.08 S/m, and eolian medium sand 0.21 against 0.003 S/m. No sample has both, but an ECs of 0.2 S/m in eolian sand is implausible, which points to a method difference. Adding SIP5 doubles ECs in the marine groups of the tables (k-[marien] 0.081 → 0.164 S/m, kz-[NAWA+NAWO] 0.069 → 0.149 S/m) and raises their F by 7–29 %. For marine clay this lowers chloride at low and moderate bulk EC: fresh up to about 1.4 mS/cm, and 0.9 against 1.4 g/L at 2 mS/cm. Above about 3 mS/cm the two tables give similar values. Ask the lab whether SIP5 and SIP3 ECs are comparable, and run the Monte Carlo with the SIP3-only tables as well.
+
 ---
 
 ## 3. Pipeline, step by step
