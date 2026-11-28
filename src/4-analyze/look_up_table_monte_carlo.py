@@ -44,7 +44,9 @@ LUT_VERSION = os.environ.get("FRESHEM_LUT_VERSION", "v4")
 FN_LAB = Path(os.environ.get("FRESHEM_LAB_FILE", "data/3-input/lab_results/20260304_tbl20_WPchloride_FFdata.xlsx"))
 FN_SIDE = Path(f"{OUT_ROOT}/side_avenues/side_avenue_distributions.json")
 N_MIN_INSITU = 5
-INSITU_UNITS = None  # None: every unit with enough in-situ samples
+INSITU = os.environ.get("FRESHEM_LUT_INSITU", "1") == "1"  # "0": v5 without the in-situ unit statistics
+INSITU_UNITS = None if INSITU else []  # None: every unit with enough in-situ samples
+LUT_NAME = LUT_VERSION + ("" if INSITU or LUT_VERSION != "v5" else "_noinsitu")
 WATER_CODE = 8000  # hem2chloride.WATER_CODE
 
 if SIP5 == True:
@@ -653,10 +655,10 @@ lookup_excel_regis.columns = pd.MultiIndex.from_tuples(
 # lookup_excel_geotop.to_excel(f"{path_monte_carlo}/look_up_table_ff_ECs_geotop.xlsx")
 # lookup_excel_regis.to_excel(f"{path_monte_carlo}/look_up_table_ff_ECs_regis.xlsx")
 
-lookup_excel.to_csv(f"{path_monte_carlo}/look_up_table_ff_ECs_{LUT_VERSION}_ln{str_sip}.csv", index=False)
-lookup_excel_geotop.to_csv(f"{path_monte_carlo}/look_up_table_ff_ECs_geotop_{LUT_VERSION}_ln{str_sip}.csv", index=False)
-lookup_excel_regis.to_csv(f"{path_monte_carlo}/look_up_table_ff_ECs_regis_{LUT_VERSION}_ln{str_sip}.csv", index=False)
-if LUT_VERSION == "v5":
+lookup_excel.to_csv(f"{path_monte_carlo}/look_up_table_ff_ECs_{LUT_NAME}_ln{str_sip}.csv", index=False)
+lookup_excel_geotop.to_csv(f"{path_monte_carlo}/look_up_table_ff_ECs_geotop_{LUT_NAME}_ln{str_sip}.csv", index=False)
+lookup_excel_regis.to_csv(f"{path_monte_carlo}/look_up_table_ff_ECs_regis_{LUT_NAME}_ln{str_sip}.csv", index=False)
+if LUT_VERSION == "v5" and INSITU:
     insitu_stats.to_csv(f"{path_monte_carlo}/insitu_unit_statistics.csv", index=False)
 
 #%%
