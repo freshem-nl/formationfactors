@@ -71,7 +71,10 @@ LABEL = {"chain_linear": "chain, linear (previous)", "chain_regional": "chain, a
 SHORT = {"chain_linear": "CL", "chain_regional": "CR", "direct": "DG", "direct_fa": "DF"}
 COL = {"chain_linear": "#6b6a64", "chain_regional": "#eb6834", "direct": "#2a78d6", "direct_fa": "#1baf7a"}
 INK, INK2, GRID = ccr.INK, ccr.INK2, ccr.GRID
-SCHEMES = {"detail": ccr.CL_CLASSES, "coarse": ccr.CL_CLASSES_COARSE}
+SCHEMES = {"detail": ccr.CL_CLASSES, "coarse": ccr.CL_CLASSES_COARSE}  # validation
+# comparison between conversions on the HEM layers: FRESHEM legend classes (detail + 15000 mg/l),
+# so that class differences match the colours of the sections
+LINE_SCHEMES = {"legend": ccr.CL_CLASSES_LEGEND, "coarse": ccr.CL_CLASSES_COARSE}
 
 
 # ---------------------------------------------------------------------
@@ -167,7 +170,7 @@ def summarise_lines(res: pd.DataFrame) -> dict:
            "relation_level_share": res["relation_key"].str.split(":").str[0].value_counts(normalize=True)
            .round(3).to_dict(),
            "top_units": res["regis_unit"].value_counts(normalize=True).head(8).round(3).to_dict()}
-    for scheme, bounds in SCHEMES.items():
+    for scheme, bounds in LINE_SCHEMES.items():
         for ref in ("chain_linear", "chain_regional"):
             for r in ("direct", "direct_fa"):
                 out[f"class_change_{scheme}_{r}_vs_{ref}"] = {
@@ -309,7 +312,7 @@ def fig_line(area, res, line_no, path):
     axes[-1].set_xlabel("distance along line [km] (gaps shortened)", fontsize=9)
     handles = [Patch(facecolor=c, edgecolor="none", label=l) for l, c in ccr.DIFF_CATS]
     fig.legend(handles=handles, loc="outside lower center", ncol=7, fontsize=8, frameon=False,
-               title="detail class with the direct conversion, compared with the chain", title_fontsize=8)
+               title="class with the direct conversion, compared with the chain", title_fontsize=8)
     fig.suptitle(f"{ccr.AREAS[area]['label']}, line {line_no}", x=0.01, ha="left", fontsize=11, color=INK)
     fig.savefig(path, dpi=150)
     plt.close(fig)

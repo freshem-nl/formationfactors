@@ -90,6 +90,22 @@ def fig_groups(fit, path):
     plt.close(fig)
 
 
+def change_range(cmp_, scheme, qs=("q25", "q50", "q75")):
+    """Range of the share of HEM layers whose class changes, direct (both versions) vs chain."""
+    v = [cmp_[a][f"class_change_{scheme}_{r}_vs_chain_regional"][q]["any"]
+         for a, *_ in AREAS for r in ("direct", "direct_fa") for q in qs]
+    return f"{100 * min(v):.0f}–{100 * max(v):.0f}%"
+
+
+def chain_change_range():
+    """Range of the class changes between the EC25-Cl relations within the chain (EC-Cl report)."""
+    p = CU_ROOT / "reports/ec_chloride/hem_comparison/comparison_summary.json"
+    hc = json.loads(p.read_text(encoding="utf-8"))
+    v = [hc[a][f"class_change_q{q}_{r}"]["any"] for a in ("north", "noord-holland", "south")
+         for q in (25, 50, 75) for r in ("national", "regional")]
+    return f"{100 * min(v):.0f}–{100 * max(v):.0f}%"
+
+
 def build(fit, cmp_, val, cov, resid, lines):
     R = Report()
     d, P = fit["data"], fit["recommended"]["params"]
@@ -120,7 +136,7 @@ def build(fit, cmp_, val, cov, resid, lines):
          "where there are too few collocated samples. The formation-aware version predicts held-out "
          f"logs better (+{cv['delta_mean']:.3f} ± {cv['delta_se']:.3f} log density per sample), "
          "almost entirely through the Holocene units."],
-        ["On 48 HEM test lines the direct conversion changes the detail chloride class of 30–70% of "
+        [f"On 48 HEM test lines the direct conversion changes the chloride class of {change_range(cmp_, 'legend')} of "
          "the layers compared with the chain, gives much more chloride in fresh water and about "
          "three times wider uncertainty intervals."],
         [("Validation ", "b"), "(measurements from 1980 onwards): the generic direct relation has "
@@ -275,27 +291,29 @@ def build(fit, cmp_, val, cov, resid, lines):
     for a, lab, ab, blk in AREAS:
         s = cmp_[a]
         for r_ in ("direct", "direct_fa"):
-            cd = s[f"class_change_detail_{r_}_vs_chain_regional"]
+            cd = s[f"class_change_legend_{r_}_vs_chain_regional"]
             cc = s[f"class_change_coarse_{r_}_vs_chain_regional"]
             rows.append([lab if r_ == "direct" else "", RLAB[r_],
                          *[f"{pct(cd[q]['any'])} ({pct(cd[q]['lower'])}/{pct(cd[q]['higher'])})"
                            for q in ("q25", "q50", "q75")], pct(cc["q50"]["any"]),
                          f"{s[f'log10_iqr_{r_}']:.2f}"])
         rows.append(["", "chain, area relation", "–", "–", "–", "–", f"{s['log10_iqr_chain_regional']:.2f}"])
-    R.table(["Area", "Conversion", "Q25 detail class", "Q50 detail class", "Q75 detail class",
+    R.table(["Area", "Conversion", "Q25 class", "Q50 class", "Q75 class",
              "Q50 coarse class", "IQR (log10)"], rows,
             "Share of HEM layers whose class changes compared with the chain with the area relation "
             "(in brackets: lower / higher class), and the median interquartile range of chloride "
-            "(log10 Q75/Q25). Detail classes: 150, 300, 500, 1000, 1500, 3000, 5000, 10 000 mg/l; "
+            "(log10 Q75/Q25). Classes of the FRESHEM legend: 150, 300, 500, 1000, 1500, 3000, 5000, "
+            "10 000 and 15 000 mg/l; "
             "coarse: 1000 and 10 000 mg/l.",
             widths=[2.4, 3.2, 2.5, 2.5, 2.5, 1.8, 1.6], align="llrrrrr", size=8)
     R.figure(REP / "fig_overview.png",
-             "Top: detail class of the median chloride of all test-line layers per conversion. "
+             "Top: class of the median chloride of all test-line layers per conversion. "
              "Bottom: median chloride against the median HEM bulk EC.", width=16.2)
     sz = cmp_["south"]
     R.p("The direct conversion changes the result far more than the choice of EC25–chloride "
-        "relation within the chain (4–9% of the layers): 30–70% of the layers change detail class "
-        "and 15–50% coarse class. Two effects dominate:")
+        f"relation within the chain ({chain_change_range()} of the layers): "
+        f"{change_range(cmp_, 'legend')} of the layers change class "
+        f"and {change_range(cmp_, 'coarse')} coarse class. Two effects dominate:")
     R.bullets([
         [("Wider uncertainty. ", "b"), "The interquartile range of the direct conversion is about "
          "three times that of the chain (0.6 vs 0.2–0.3 log10), because the scatter of the direct "
@@ -316,7 +334,7 @@ def build(fit, cmp_, val, cov, resid, lines):
     z_line = int(lines["Z"]["line_no"])
     R.figure(REP / f"section_NH_line{nh_line}.png",
              f"Noord-Holland, line {nh_line}: median chloride of the chain (area relation) and of the "
-             "formation-aware direct conversion, and the change of the detail class of Q25, Q50 and "
+             "formation-aware direct conversion, and the change of the class of Q25, Q50 and "
              "Q75.", width=14.5)
     R.figure(REP / f"section_Z_line{z_line}.png", f"South, line {z_line}; as Figure 4.", width=14.5)
     R.p("Appendix B shows the median chloride of the chain, the generic and the formation-aware "
@@ -441,7 +459,7 @@ def build(fit, cmp_, val, cov, resid, lines):
     R.p("Median chloride along nine test lines with the chain (GeoTOP lithology, formation factor, "
         "surface conductivity and the area relation; current hem2chloride), the generic direct "
         "relation and the formation-aware direct relation. Per block the lines were chosen by the "
-        "share of layers whose detail class of Q25, Q50 or Q75 differs between the formation-aware "
+        "share of layers whose class of Q25, Q50 or Q75 differs between the formation-aware "
         "relation and the chain: the most changed line, the median line and the least changed line. "
         "The title of each figure gives the share of layers in the Holocene (REGIS unit NUhlc), "
         "where the formation-aware relation differs most from the generic one.")
