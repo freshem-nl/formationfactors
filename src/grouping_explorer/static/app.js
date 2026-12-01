@@ -11,6 +11,9 @@ const DIFF_COL = ["#0b3d91", "#0b3d91", "#2a78d6", "#9cc1ec", "#e6e5e0", "#f5b59
 const DIFF_LBL = ["≤ −3 classes", "−2", "−1 (fresher)", "same class", "+1 (saltier)", "+2", "≥ +3 classes"];
 const DIFF_LCOL = ["#0b3d91", "#2a78d6", "#9cc1ec", "#e6e5e0", "#f5b597", "#eb6834", "#a1320a"];
 const NODATA = "#d9d8d3";
+// GeoTOP lithology legend (src/5-visualize/style_colors.py)
+const LITHO_COLOR = { v: "#804000", k: "#008000", kz: "#bfbf00", zf: "#ffff00", zm: "#fdc80f", zg: "#d5a502" };
+const LITHO_TEXT = { v: "#fff", k: "#fff", kz: "#0b0b0b", zf: "#0b0b0b", zm: "#0b0b0b", zg: "#0b0b0b" };
 
 const S = {
   init: null, grouping: null, options: null, boom: true, ref: "v5g", preset: "v5g",
@@ -118,6 +121,7 @@ async function evaluate() {
     S.ev = ev;
     S.groupById = Object.fromEntries(ev.groups.map((g) => [g.id, g]));
     S.sampleById = Object.fromEntries(ev.samples.map((s) => [s.id, s]));
+    if (!ev.rows.some((r) => r.key === S.litho)) S.litho = rowOf(rowLithos(S.litho)[0]);
     if (!S.sel || !S.groupById[S.sel]) {
       const first = ev.groups.find((g) => g.litho === S.litho && g.level !== "litho");
       S.sel = first ? first.id : `${S.litho}|litho`;
@@ -157,16 +161,28 @@ function caption(g) {
   return `<div class="cap">n ${g.n}${g.n_ecs !== g.n ? ` (ECs ${g.n_ecs})` : ""} · F ${fmt(exp(g.mean_log_ff))} · ECs ${fmt(exp(g.mean_log_surfcond), 3)}</div>`;
 }
 
+function rowKeys() {
+  return S.ev ? S.ev.rows.map((r) => r.key) : S.init.lithos;
+}
+const rowLithos = (row) => row.split("+");
+const rowName = (row) => rowLithos(row).map((l) => S.init.litho_name[l]).join(" + ");
+const rowOf = (litho) => rowKeys().find((k) => rowLithos(k).includes(litho)) || litho;
+
+function lithoChip(l, row) {
+  return `<span class="chip lchip" draggable="true" data-kind="litho" data-name="${l}" data-litho="${row}"
+    style="background:${LITHO_COLOR[l]};color:${LITHO_TEXT[l]}" title="${S.init.litho_name[l]}: drag onto another lithoclass to merge">${l}</span>`;
+}
+
 function renderBoard() {
-  const lithos = S.init.lithos;
   const minN = S.options.min_n;
   let html = `<div class="lrow"><div></div><div class="colhead">1 · Unit groups</div><div class="colhead">2 · Facies groups</div><div class="colhead">3 · Other facies → lithoclass</div></div>`;
-  for (const l of lithos) {
+  for (const l of rowKeys()) {
     const g = S.grouping[l] || { unit: [], facies: [] };
     const lit = S.groupById[`${l}|litho`];
+    const merged = rowLithos(l).length > 1;
     // unit groups
     let c1 = "";
-    g.unit.forEach((members, i) => {
+    (g.unit || []).forEach((members, i) => {
       const id = `${l}|unit|${members.join("+")}`, st = S.groupById[id];
       const small = st && st.n < minN;
       c1 += `<div class="box ${S.sel === id ? "sel" : ""} ${small ? "small-n" : ""}" data-drop="unit-box" data-litho="${l}" data-idx="${i}" data-gid="${id}">
@@ -178,7 +194,7 @@ function renderBoard() {
     // facies groups
     let c2 = "";
     const inGroup = new Set();
-    g.facies.forEach((members, i) => {
+    (g.facies || []).forEach((members, i) => {
       members.forEach((m) => inGroup.add(m));
       const id = `${l}|facies|${members.join("+")}`, st = S.groupById[id];
       const small = st && st.n < minN;
@@ -191,33 +207,132 @@ function renderBoard() {
     // rest -> lithoclass
     const rest = S.init.facies.filter((f) => !inGroup.has(f));
     const lid = `${l}|litho`;
+    const nby = lit && lit.n_by_litho && merged ? ` (${Object.entries(lit.n_by_litho).map(([k, v]) => `${k} ${v}`).join(", ")})` : "";
     const c3 = `<div class="box rest ${S.sel === lid ? "sel" : ""}" data-drop="facies-rest" data-litho="${l}" data-gid="${lid}">
         <div class="chips">${rest.map((m) => chip(m, "facies", l, `data-from="rest"`)).join("") || `<span class="muted small">(none)</span>`}</div>
-        <div class="cap">lithoclass: ${lit ? `n ${lit.n} · F ${fmt(exp(lit.mean_log_ff))} · ECs ${fmt(exp(lit.mean_log_surfcond), 3)}` : "–"}</div>
+        <div class="cap">lithoclass: ${lit ? `n ${lit.n}${nby} · F ${fmt(exp(lit.mean_log_ff))} · ECs ${fmt(exp(lit.mean_log_surfcond), 3)}` : "–"}</div>
         ${lit ? pBadge(lit) : ""}</div>`;
     // unit palette
     const units = (S.ev && S.ev.units[l]) || {};
-    const usedU = new Set(g.unit.flat());
+    const usedU = new Set((g.unit || []).flat());
     const pal = Object.entries(units).sort((a, b) => b[1] - a[1])
       .map(([u, n]) => chip(u, "unit", l, `data-from="palette"`, n, usedU.has(u))).join("");
     html += `<div class="lrow">
-      <div class="lhead">${l}<small>${S.init.litho_name[l]}</small><span class="n">n ${lit ? lit.n : 0}</span></div>
+      <div class="lhead" data-drop="litho-row" data-litho="${l}">
+        <div class="lchips">${rowLithos(l).map((x) => lithoChip(x, l)).join("")}${merged ? `<span class="split" data-act="split-row" data-litho="${l}" title="split into single lithoclasses">⇹</span>` : ""}</div>
+        <small>${rowName(l)}</small><span class="n">n ${lit ? lit.n : 0}</span></div>
       <div class="cell">${c1}</div><div class="cell">${c2}</div><div class="cell">${c3}</div>
       <div class="palette" data-drop="unit-palette" data-litho="${l}"><span class="lbl">units (n):</span>${pal || `<span class="muted small">none</span>`}</div>
     </div>`;
   }
+  html += `<div class="lrow own"><div class="slot" data-drop="litho-own" data-litho="" style="grid-column:1/5">drop a lithoclass here to give it a row of its own</div></div>`;
   $("board").innerHTML = html;
+  renderLithoTests();
+}
+
+function renderLithoTests() {
+  const t = S.ev && S.ev.litho_tests;
+  if (!t) { $("litho-tests").innerHTML = ""; return; }
+  const a = S.options.alpha;
+  const p = (v) => (v === null || v === undefined ? "–" : v < 0.001 ? "<.001" : v.toFixed(3).replace(/^0/, ""));
+  const cls = (pf, pe) => (pf === null || pe === null ? "" : (pf >= a && pe >= a ? "same" : (pf >= a || pe >= a ? "half" : "diff")));
+  const L = t.lithos;
+  const mat = (keys, mf, me, merge) => {
+    let h = `<table class="ltest"><tr><th></th>${keys.map((k) => `<th>${k}</th>`).join("")}</tr>`;
+    keys.forEach((ri, i) => {
+      h += `<tr><th>${ri}</th>`;
+      keys.forEach((rj, j) => {
+        if (j <= i) { h += `<td class="void"></td>`; return; }
+        const pf = mf[i][j], pe = me[i][j];
+        const sameRow = merge && rowOf(rowLithos(ri)[0]) === rowOf(rowLithos(rj)[0]);
+        const tip = `${ri} vs ${rj}: Dunn (FDR) p F ${p(pf)}, p ECs ${p(pe)}` + (merge ? (sameRow ? " · already merged" : " · click to merge") : "");
+        h += `<td class="${cls(pf, pe)} ${sameRow ? "inrow" : ""} ${merge && !sameRow ? "click" : ""}" data-a="${ri}" data-b="${rj}" title="${tip}">${p(pf)}<br>${p(pe)}</td>`;
+      });
+      h += `</tr>`;
+    });
+    return h + `</table>`;
+  };
+  let h = `<div class="ltests-head"><b>Lithoclasses</b> <span class="muted">Kruskal-Wallis: F ${p(t.kw_ff)}, ECs ${p(t.kw_ecs)}.
+    Dunn p (FDR), top F, bottom ECs. Grey: neither differs (p ≥ α) · light: one of the two differs · white: both differ. Click a cell to merge.</span></div>`;
+  h += `<div class="ltests-body">${mat(L, t.dunn_ff, t.dunn_ecs, true)}`;
+  if (t.rows.length < L.length) {
+    h += `<div><div class="muted small">current rows (merged pooled) · KW F ${p(t.rows_kw_ff)}, ECs ${p(t.rows_kw_ecs)}</div>${mat(t.rows, t.rows_dunn_ff, t.rows_dunn_ecs, false)}</div>`;
+  }
+  h += `<div class="muted small nlist">n: ${L.map((l) => `${l} ${t.n[l]}`).join(" · ")}</div></div>`;
+  $("litho-tests").innerHTML = h;
+  $("litho-tests").querySelectorAll("td.click").forEach((td) => {
+    td.onclick = () => mergeRows(rowOf(td.dataset.a), rowOf(td.dataset.b));
+  });
+}
+
+function sortRow(lithos) {
+  return lithos.slice().sort((a, b) => S.init.lithos.indexOf(a) - S.init.lithos.indexOf(b)).join("+");
+}
+
+function unionUnits(base, extra) {
+  const used = new Set(base.flat());
+  return base.concat(extra.filter((grp) => grp.every((u) => !used.has(u))).map((x) => x.slice()));
+}
+
+function mergeRows(ra, rb) {
+  if (ra === rb) return;
+  const g = clone(S.grouping);
+  const ga = g[ra] || { unit: [], facies: [] }, gb = g[rb] || { unit: [], facies: [] };
+  const na = (S.groupById[`${ra}|litho`] || {}).n || 0, nb = (S.groupById[`${rb}|litho`] || {}).n || 0;
+  const [base, other] = na >= nb ? [ga, gb] : [gb, ga];  // facies groups of the larger row
+  delete g[ra]; delete g[rb];
+  const key = sortRow([...rowLithos(ra), ...rowLithos(rb)]);
+  g[key] = { unit: unionUnits(base.unit || [], other.unit || []), facies: clone(base.facies || []) };
+  S.litho = key; S.sel = null;
+  commit(g);
+}
+
+function moveLitho(d, target, toRow) {
+  const from = d.litho;
+  if (target === "litho-row") {
+    if (toRow === from) return;
+    if (rowLithos(from).length === 1) { mergeRows(from, toRow); return; }
+  }
+  const g = clone(S.grouping);
+  const src = g[from] || { unit: [], facies: [] };
+  const remaining = rowLithos(from).filter((x) => x !== d.name);
+  if (!remaining.length) return;
+  delete g[from];
+  g[sortRow(remaining)] = src;
+  if (target === "litho-own") {
+    g[d.name] = clone(src);  // the separated lithoclass keeps a copy of the groups
+    S.litho = d.name;
+  } else {
+    const dst = g[toRow] || { unit: [], facies: [] };
+    delete g[toRow];
+    const key = sortRow([...rowLithos(toRow), d.name]);
+    g[key] = { unit: unionUnits(dst.unit || [], src.unit || []), facies: dst.facies || [] };
+    S.litho = key;
+  }
+  S.sel = null;
+  commit(g);
+}
+
+function splitRow(row) {
+  const g = clone(S.grouping);
+  const src = g[row] || { unit: [], facies: [] };
+  delete g[row];
+  for (const l of rowLithos(row)) g[l] = clone(src);
+  S.litho = rowLithos(row)[0]; S.sel = null;
+  commit(g);
 }
 
 function bindBoard() {
   const board = $("board");
   board.addEventListener("click", (e) => {
     const act = e.target.dataset.act;
+    if (act === "split-row") { splitRow(e.target.dataset.litho); return; }
     const box = e.target.closest(".box");
     if (!box) return;
     const l = box.dataset.litho, i = +box.dataset.idx;
     if (act) {
       const g = clone(S.grouping);
+      g[l] = g[l] || { unit: [], facies: [] };
       const kind = box.dataset.drop === "unit-box" ? "unit" : "facies";
       if (act === "split") g[l][kind].splice(i, 1, ...g[l][kind][i].map((m) => [m]));
       if (act === "remove") g[l][kind].splice(i, 1);
@@ -236,8 +351,14 @@ function bindBoard() {
   });
   board.addEventListener("dragend", () => { S.drag = null; board.querySelectorAll(".over").forEach((x) => x.classList.remove("over")); });
   const ok = (t) => {
-    if (!S.drag || !t || t.dataset.litho !== S.drag.litho) return false;
-    return S.drag.kind === "facies" ? t.dataset.drop.startsWith("facies") : t.dataset.drop.startsWith("unit");
+    if (!S.drag || !t) return false;
+    const d = t.dataset.drop;
+    if (S.drag.kind === "litho") {
+      if (d === "litho-own") return rowLithos(S.drag.litho).length > 1;
+      return d === "litho-row" && t.dataset.litho !== S.drag.litho;
+    }
+    if (t.dataset.litho !== S.drag.litho) return false;
+    return S.drag.kind === "facies" ? d.startsWith("facies") : d.startsWith("unit");
   };
   board.addEventListener("dragover", (e) => {
     const t = e.target.closest("[data-drop]");
@@ -249,6 +370,7 @@ function bindBoard() {
     if (!ok(t)) return;
     e.preventDefault();
     const d = JSON.parse(e.dataTransfer.getData("text/plain"));
+    if (d.kind === "litho") { moveLitho(d, t.dataset.drop, t.dataset.litho); return; }
     move(d, t.dataset.drop, t.dataset.idx === undefined ? null : +t.dataset.idx);
   });
 }
@@ -298,8 +420,10 @@ function niceLogTicks(lo, hi) {
 function renderPlot() {
   if (!S.ev) return;
   const l = S.litho, sel = S.groupById[S.sel];
-  $("plot-title").textContent = `Samples ${l} (${S.init.litho_name[l]})` + (sel ? ` · ${groupLabel(sel)}` : "");
-  const smp = S.ev.samples.filter((s) => s.litho === l && s.facies);
+  $("plot-title").textContent = `Samples ${l} (${rowName(l)})` + (sel ? ` · ${groupLabel(sel)}` : "");
+  const lset = new Set(rowLithos(l));
+  const byLitho = $("by-litho").checked;
+  const smp = S.ev.samples.filter((s) => lset.has(s.litho) && s.facies);
   const W = 560, H = 430, m = { l: 56, r: 14, t: 10, b: 66 }, strip = 22;
   const fin = smp.filter((s) => s.ECs);
   const lf = smp.map((s) => Math.log10(s.F)), le = fin.map((s) => Math.log10(s.ECs));
@@ -352,7 +476,7 @@ function renderPlot() {
     const py = x.ECs ? Y(Math.log10(x.ECs)) : yStrip + ((x.id * 7) % 9 - 4);
     const inSel = selIds.has(x.id);
     const op = !sel || inSel ? 1 : 0.28;
-    const fill = x.excluded ? "#fff" : FACIES_COLOR[x.facies];
+    const fill = x.excluded ? "#fff" : (byLitho ? LITHO_COLOR[x.litho] : FACIES_COLOR[x.facies]);
     const stroke = x.excluded ? "#8a8984" : (inSel && sel.level !== "litho" ? "#1f1f1d" : "#4d4d4d");
     const sw = inSel && sel.level !== "litho" ? 1.6 : 0.7;
     s += `<path class="pt" data-id="${x.id}" d="${shapePath(FACIES_SHAPE[x.facies], px, py, 4.6)}" fill="${fill}" stroke="${stroke}" stroke-width="${sw}" opacity="${op}" style="cursor:pointer"/>`;
@@ -361,7 +485,8 @@ function renderPlot() {
   s += `</svg>`;
   $("plot").innerHTML = s;
   $("plot-legend").innerHTML = S.init.facies.map((f) =>
-    `<span><svg width="14" height="14"><path d="${shapePath(FACIES_SHAPE[f], 7, 7, 5)}" fill="${FACIES_COLOR[f]}" stroke="#4d4d4d" stroke-width=".7"/></svg> ${f}</span>`).join("") +
+    `<span><svg width="14" height="14"><path d="${shapePath(FACIES_SHAPE[f], 7, 7, 5)}" fill="${byLitho ? "#ccc" : FACIES_COLOR[f]}" stroke="#4d4d4d" stroke-width=".7"/></svg> ${f}</span>`).join("") +
+    (byLitho ? [...lset].map((x) => `<span><span class="sw" style="background:${LITHO_COLOR[x]}"></span>${x}</span>`).join("") : "") +
     `<span><svg width="14" height="14"><circle cx="7" cy="7" r="5" fill="#ccc" stroke="#4d4d4d" stroke-width=".7"/><circle cx="7" cy="7" r="1.4" fill="#1f1f1d"/></svg> other sample type (in situ / horizontal)</span>` +
     `<span><svg width="14" height="14"><circle cx="7" cy="7" r="5" fill="#fff" stroke="#8a8984"/></svg> left out</span>`;
 }
@@ -391,7 +516,7 @@ function bindPlot() {
     op.excluded = op.excluded.includes(id) ? op.excluded.filter((v) => v !== id) : [...op.excluded, id];
     commit(null, op); renderOptions();
   });
-  ["show-hull", "show-ell", "show-all"].forEach((id) => { $(id).onchange = renderPlot; });
+  ["show-hull", "show-ell", "show-all", "by-litho"].forEach((id) => { $(id).onchange = renderPlot; });
 }
 
 function renderTable() {
@@ -579,7 +704,7 @@ function bindHeader() {
   $("btn-reset").onclick = () => { const p = S.init.presets[$("preset").value]; commit(clone(p.grouping), clone(p.options)); renderOptions(); };
   $("btn-suggest").onclick = async () => {
     $("btn-suggest").disabled = true;
-    try { const r = await api("/api/suggest", { options: S.options }); commit(r.grouping); } catch (e) { alert(e.message); }
+    try { const r = await api("/api/suggest", { options: S.options, merge_lithos: $("suggest-litho").checked }); S.sel = null; commit(r.grouping); } catch (e) { alert(e.message); }
     $("btn-suggest").disabled = false;
   };
   $("btn-undo").onclick = undo;
@@ -625,7 +750,18 @@ async function main() {
   const qp = new URLSearchParams(location.search);
   if (qp.get("preset") && names.includes(qp.get("preset"))) loadPreset(qp.get("preset"));
   if (qp.get("ref") && names.includes(qp.get("ref"))) S.ref = qp.get("ref");
-  if (qp.get("litho") && S.init.lithos.includes(qp.get("litho"))) S.litho = qp.get("litho");
+  // ?merge=zm+zg,zf+zm: merge lithoclasses on top of the starting grouping (facies groups of the first one)
+  for (const spec of (qp.get("merge") || "").split(",").filter(Boolean)) {
+    const want = spec.split(/[ +]/).filter((x) => S.init.lithos.includes(x));
+    const keys = Object.keys(S.grouping).filter((k) => k.split("+").some((x) => want.includes(x)));
+    if (keys.length < 2) continue;
+    const parts = keys.map((k) => S.grouping[k] || { unit: [], facies: [] });
+    keys.forEach((k) => delete S.grouping[k]);
+    S.grouping[sortRow(keys.flatMap((k) => k.split("+")))] = {
+      unit: parts.slice(1).reduce((acc, p) => unionUnits(acc, p.unit || []), clone(parts[0].unit || [])),
+      facies: clone(parts[0].facies || []) };
+  }
+  if (qp.get("litho") && S.init.lithos.includes(qp.get("litho"))) S.litho = Object.keys(S.grouping).find((k) => k.split("+").includes(qp.get("litho"))) || qp.get("litho");
   $("preset").value = S.preset; $("ref").value = S.ref;
   renderOptions(); bindOptions(); bindBoard(); bindPlot(); bindSection(); bindHeader();
   evaluate(); startRun();

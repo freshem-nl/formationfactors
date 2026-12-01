@@ -7,7 +7,8 @@ floor (1e-4 S/m, a failed 3W fit) used as a value, treated as missing (sample ke
 
 A grouping is, per lithoclass, a list of unit groups (stratigraphy codes of the lab table) and a list of facies
 groups; facies without a group get the statistics of the lithoclass (look_up_table_monte_carlo.py priority:
-unit group > facies group > lithoclass).
+unit group > facies group > lithoclass). Lithoclasses can be merged: the key "zm+zg" pools the samples of zm and zg
+at every level, and all look-up rows of both lithoclasses get the pooled statistics.
 """
 from __future__ import annotations
 
@@ -131,56 +132,79 @@ def group_stats(sub: pd.DataFrame) -> dict:
             "ids": sub["id"].astype(int).tolist()}
 
 
-def unit_members(s: pd.DataFrame, litho: str, strats: list[str]) -> pd.DataFrame:
+def rows(grouping: dict) -> list[tuple[str, list[str], dict]]:
+    """Lithoclass rows of a grouping: (row key, lithoclasses, groups). Keys are lithoclasses or merged
+    lithoclasses joined by '+' ("zm+zg"); every lithoclass of LITHOS is in exactly one row (missing ones get a row
+    of their own without groups). Sorted by the first lithoclass."""
+    seen, out = set(), []
+    for key, g in (grouping or {}).items():
+        members = [m for m in LITHOS if m in key.split("+") and m not in seen]
+        if not members:
+            continue
+        seen |= set(members)
+        out.append(("+".join(members), members, g or {}))
+    out += [(l, [l], {}) for l in LITHOS if l not in seen]
+    return sorted(out, key=lambda r: LITHOS.index(r[1][0]))
+
+
+def row_of(grouping: dict, litho: str) -> str:
+    return next(k for k, m, _ in rows(grouping) if litho in m)
+
+
+def unit_members(s: pd.DataFrame, lithos: list[str], strats: list[str]) -> pd.DataFrame:
     """Samples of a unit group (lithostrat script: StratLithoklasse known, facies not required)."""
-    return s[~s["excluded"] & s["strat_ok"] & (s["litho"] == litho) & s["strat"].isin(strats)]
+    return s[~s["excluded"] & s["strat_ok"] & s["litho"].isin(lithos) & s["strat"].isin(strats)]
 
 
-def facies_members(s: pd.DataFrame, litho: str, facies: list[str]) -> pd.DataFrame:
+def facies_members(s: pd.DataFrame, lithos: list[str], facies: list[str]) -> pd.DataFrame:
     u = used(s)
-    return u[(u["litho"] == litho) & u["facies"].isin(facies)]
+    return u[u["litho"].isin(lithos) & u["facies"].isin(facies)]
 
 
 def evaluate(grouping: dict, options: dict | None = None) -> dict:
     """Statistics of every group of `grouping` (see presets()) under `options`, with tests.
 
-    Returns {"groups": [...], "litho": {litho: stats}, "tests": {...}}; each group has an id
-    "<litho>|unit|A+B" or "<litho>|facies|a+b", its members and its statistics."""
+    Returns {"groups": [...], "litho": {row: stats}, "litho_tests": {...}}; each group has an id
+    "<row>|unit|A+B", "<row>|facies|a+b" or "<row>|litho", the lithoclasses of its row, its members and its
+    statistics. A row is a lithoclass or merged lithoclasses ("zm+zg")."""
     o = {**DEFAULT_OPTIONS, **(options or {})}
     s = samples(o)
     u = used(s)
     out, lit = [], {}
-    for litho in LITHOS:
-        g = grouping.get(litho, {})
-        sub_l = u[u["litho"] == litho]
-        lit[litho] = group_stats(sub_l)
+    rr = rows(grouping)
+    for row, lithos, g in rr:
+        sub_l = u[u["litho"].isin(lithos)]
+        lit[row] = group_stats(sub_l)
         fac_groups = [list(f) for f in g.get("facies", [])]
         rest_l = [f for f in FACIES_ORDER if not any(f in fg for fg in fac_groups)]
+        base = {"litho": row, "lithos": lithos}
         for strats in g.get("unit", []):
-            st = group_stats(unit_members(s, litho, strats))
+            st = group_stats(unit_members(s, lithos, strats))
             fac = sorted({FACIES_OF.get(x, "?") for x in strats})
             # the statistics these units fall back to without their own group: their facies group(s), else the
             # lithoclass (tested against the rest of that set)
             fb = sorted({f for x in fac for f in next((fg for fg in fac_groups if x in fg), rest_l)},
                         key=lambda f: FACIES_ORDER.index(f) if f in FACIES_ORDER else 99)
-            st.update(id=f"{litho}|unit|{'+'.join(strats)}", litho=litho, level="unit", members=list(strats),
+            st.update(base, id=f"{row}|unit|{'+'.join(strats)}", level="unit", members=list(strats),
                       facies=fac, fallback=fb)
             out.append(st)
         in_group = set()
-        for fac in g.get("facies", []):
-            st = group_stats(facies_members(s, litho, fac))
-            st.update(id=f"{litho}|facies|{'+'.join(fac)}", litho=litho, level="facies", members=list(fac))
+        for fac in fac_groups:
+            st = group_stats(facies_members(s, lithos, fac))
+            st.update(base, id=f"{row}|facies|{'+'.join(fac)}", level="facies", members=list(fac))
             out.append(st)
             in_group |= set(fac)
         rest = [f for f in FACIES_ORDER if f not in in_group]
-        st = dict(lit[litho])
-        st.update(id=f"{litho}|litho", litho=litho, level="litho", members=rest,
-                  ids_rest=facies_members(s, litho, rest)["id"].astype(int).tolist())
+        st = dict(lit[row])
+        st.update(base, id=f"{row}|litho", level="litho", members=rest,
+                  ids_rest=facies_members(s, lithos, rest)["id"].astype(int).tolist(),
+                  n_by_litho={l: int((sub_l["litho"] == l).sum()) for l in lithos})
         out.append(st)
     tests = group_tests(out, s, o)
     for gr in out:
         gr.update(tests.get(gr["id"], {}))
-    return {"groups": out, "litho": lit, "n_samples": int(len(u)), "options": o}
+    return {"groups": out, "litho": lit, "n_samples": int(len(u)), "options": o,
+            "rows": [{"key": k, "lithos": m} for k, m, _ in rr], "litho_tests": litho_tests(u, rr)}
 
 
 # ---------------------------------------------------------------------
@@ -195,6 +219,7 @@ def _mwu(a, b):
 
 
 def _fdr(p: dict) -> dict:
+    """Benjamini-Hochberg adjusted p-values (NaN stays NaN)."""
     keys = [k for k, v in p.items() if np.isfinite(v)]
     if not keys:
         return {k: float("nan") for k in p}
@@ -208,22 +233,26 @@ def _fdr(p: dict) -> dict:
     return res
 
 
+def _kw(vals):
+    vals = [v[np.isfinite(v)] for v in vals]
+    vals = [v for v in vals if len(v) >= 2]
+    return float(stats.kruskal(*vals).pvalue) if len(vals) >= 2 else float("nan")
+
+
 def group_tests(groups: list[dict], s: pd.DataFrame, o: dict) -> dict:
     """Per group: Mann-Whitney p (F and ECs, FDR over all groups of the level) against the rest it would
     otherwise belong to - a unit group against the other samples of its facies group (or of the facies that fall
-    back to the lithoclass), a facies group
-    against the other samples of the lithoclass - and per lithoclass the Kruskal-Wallis p over its facies
-    groups + rest."""
+    back to the lithoclass), a facies group against the other samples of the lithoclass - and per lithoclass row
+    the Kruskal-Wallis p over its facies groups + rest."""
     u = used(s)
     pf, pe, res = {}, {}, {}
     for g in groups:
         if g["level"] == "litho":
             continue
         ids = set(g["ids"])
+        base = u[u["litho"].isin(g["lithos"])]
         if g["level"] == "unit":
-            base = u[(u["litho"] == g["litho"]) & u["facies"].isin(g["fallback"])]
-        else:
-            base = u[u["litho"] == g["litho"]]
+            base = base[base["facies"].isin(g["fallback"])]
         rest = base[~base["id"].isin(ids)]
         mem = s[s["id"].isin(ids)]
         pf[g["id"]] = _mwu(np.log(mem["F"].to_numpy(float)), np.log(rest["F"].to_numpy(float)))
@@ -233,18 +262,12 @@ def group_tests(groups: list[dict], s: pd.DataFrame, o: dict) -> dict:
         af, ae = _fdr({k: pf[k] for k in ids}), _fdr({k: pe[k] for k in ids})
         for k in ids:
             res[k] = {"p_ff": af[k], "p_ecs": ae[k], "p_ff_raw": pf[k], "p_ecs_raw": pe[k]}
-    for litho in LITHOS:
-        sets = [g for g in groups if g["litho"] == litho and g["level"] == "facies"]
-        rest = next(g for g in groups if g["id"] == f"{litho}|litho")
-        parts = [set(g["ids"]) for g in sets] + [set(rest["ids_rest"])]
+    for g in (g for g in groups if g["level"] == "litho"):
+        sets = [x for x in groups if x["litho"] == g["litho"] and x["level"] == "facies"]
+        parts = [set(x["ids"]) for x in sets] + [set(g["ids_rest"])]
         parts = [p for p in parts if len(p) >= 2]
-        kw = {}
-        for col, name in (("F", "kw_ff"), ("ECs", "kw_ecs")):
-            vals = [np.log(u.loc[u["id"].isin(p), col].to_numpy(float)) for p in parts]
-            vals = [v[np.isfinite(v)] for v in vals]
-            vals = [v for v in vals if len(v) >= 2]
-            kw[name] = float(stats.kruskal(*vals).pvalue) if len(vals) >= 2 else float("nan")
-        res[f"{litho}|litho"] = kw
+        res[g["id"]] = {name: _kw([np.log(u.loc[u["id"].isin(p), col].to_numpy(float)) for p in parts])
+                        for col, name in (("F", "kw_ff"), ("ECs", "kw_ecs"))}
     return res
 
 
@@ -268,28 +291,88 @@ def dunn(values: list[np.ndarray]) -> np.ndarray:
     return p
 
 
-def suggest(options: dict | None = None, litho_list=None) -> dict:
+def dunn_fdr(values: list[np.ndarray]) -> np.ndarray:
+    """Dunn p-values, Benjamini-Hochberg over all pairs (as scikit-posthocs posthoc_dunn(p_adjust='fdr_bh'),
+    used by the statistics scripts). Groups with fewer than 2 values get NaN."""
+    k = len(values)
+    out = np.full((k, k), np.nan)
+    ok = [i for i, v in enumerate(values) if len(v) >= 2]
+    if len(ok) < 2:
+        return out
+    p = dunn([values[i] for i in ok])
+    iu = np.triu_indices(len(ok), 1)
+    adj = _fdr({t: p[a, b] for t, (a, b) in enumerate(zip(*iu))})
+    for t, (a, b) in enumerate(zip(*iu)):
+        out[ok[a], ok[b]] = out[ok[b], ok[a]] = adj[t]
+    return out
+
+
+def _vals(u, lithos, col):
+    v = np.log(u.loc[u["litho"].isin(lithos), col].to_numpy(float))
+    return v[np.isfinite(v)]
+
+
+def litho_tests(u: pd.DataFrame, rr) -> dict:
+    """Kruskal-Wallis and Dunn (FDR) between the single lithoclasses and between the current rows (merged
+    lithoclasses pooled), for ln F and ln ECs."""
+    out = {"lithos": LITHOS, "n": {l: int((u["litho"] == l).sum()) for l in LITHOS},
+           "rows": [k for k, _, _ in rr]}
+    for col, nm in (("F", "ff"), ("ECs", "ecs")):
+        single = [_vals(u, [l], col) for l in LITHOS]
+        out[f"kw_{nm}"] = _kw(single)
+        out[f"dunn_{nm}"] = dunn_fdr(single).tolist()
+        pooled = [_vals(u, m, col) for _, m, _ in rr]
+        out[f"rows_kw_{nm}"] = _kw(pooled)
+        out[f"rows_dunn_{nm}"] = dunn_fdr(pooled).tolist()
+    return out
+
+
+def suggest_lithos(u: pd.DataFrame, alpha: float) -> list[list[str]]:
+    """Merge neighbouring lithoclasses (in the order v, k, kz, zf, zm, zg) that do not differ: repeatedly the
+    neighbouring pair with the largest Dunn p (min over F and ECs, FDR over the neighbouring pairs) while that
+    p >= alpha."""
+    groups = [[l] for l in LITHOS if (u["litho"] == l).sum() >= 2]
+    while len(groups) > 1:
+        pf = dunn([_vals(u, g, "F") for g in groups])
+        pe = dunn([_vals(u, g, "ECs") for g in groups])
+        pairs = range(len(groups) - 1)
+        af = _fdr({i: pf[i, i + 1] for i in pairs})
+        ae = _fdr({i: pe[i, i + 1] for i in pairs})
+        pm = np.array([min(af[i], ae[i]) for i in pairs])
+        best = int(np.nanargmax(pm))
+        if not pm[best] >= alpha:
+            break
+        groups = groups[:best] + [groups[best] + groups[best + 1]] + groups[best + 2:]
+    return groups
+
+
+def suggest(options: dict | None = None, merge_lithos: bool = True) -> dict:
     """Test-based grouping for the current samples (a starting point, not a decision):
 
-    facies   start with every facies with n >= min_n in the lithoclass; merge the pair with the largest Dunn p
-             (min over F and ECs, FDR within the lithoclass) while that p >= alpha; facies with n < min_n stay
-             with the lithoclass.
+    lithos   (merge_lithos) neighbouring lithoclasses that do not differ are merged, see suggest_lithos.
+    facies   start with every facies with n >= min_n in the (merged) lithoclass; merge the pair with the largest
+             Dunn p (min over F and ECs, FDR within the lithoclass) while that p >= alpha; facies with n < min_n
+             stay with the lithoclass.
     units    a unit with n >= min_n in the lithoclass becomes a unit group when it differs from the rest of the
              facies group it would otherwise get (Mann-Whitney, F or ECs, FDR over all candidate units, p < alpha)."""
     o = {**DEFAULT_OPTIONS, **(options or {})}
     s = samples(o)
     u = used(s)
     alpha, min_n = float(o["alpha"]), int(o["min_n"])
+    litho_groups = suggest_lithos(u, alpha) if merge_lithos else [[l] for l in LITHOS]
+    litho_groups += [[l] for l in LITHOS if not any(l in g for g in litho_groups)]
     out, cand = {}, {}
-    for litho in litho_list or LITHOS:
-        ul = u[u["litho"] == litho]
+    for lithos in litho_groups:
+        row = "+".join(lithos)
+        ul = u[u["litho"].isin(lithos)]
         cnt = ul["facies"].value_counts()
         groups = [[f] for f in FACIES_ORDER if cnt.get(f, 0) >= min_n]
         while len(groups) > 1:
             vf = [np.log(ul.loc[ul["facies"].isin(g), "F"].to_numpy(float)) for g in groups]
             ve = [np.log(ul.loc[ul["facies"].isin(g), "ECs"].to_numpy(float)) for g in groups]
             ve = [v[np.isfinite(v)] for v in ve]
-            pf, pe = dunn(vf), dunn(ve) if all(len(v) >= 2 for v in ve) else np.ones((len(groups),) * 2)
+            pf = dunn(vf)
+            pe = dunn(ve) if all(len(v) >= 2 for v in ve) else np.ones((len(groups),) * 2)
             k = len(groups)
             iu = np.triu_indices(k, 1)
             pfa = _fdr({i: pf[a, b] for i, (a, b) in enumerate(zip(*iu))})
@@ -304,22 +387,23 @@ def suggest(options: dict | None = None, litho_list=None) -> dict:
         # one group alone is the lithoclass itself unless other facies remain
         if len(groups) == 1 and set(groups[0]) >= set(ul["facies"].unique()):
             groups = []
-        out[litho] = {"unit": [], "facies": sorted(groups, key=lambda g: FACIES_ORDER.index(g[0]))}
-        us = s[~s["excluded"] & s["strat_ok"] & (s["litho"] == litho)]
+        out[row] = {"unit": [], "facies": sorted(groups, key=lambda g: FACIES_ORDER.index(g[0]))}
+        us = s[~s["excluded"] & s["strat_ok"] & s["litho"].isin(lithos)]
         for strat, n in us["strat"].value_counts().items():
             fac = FACIES_OF.get(strat)
             if n < min_n or fac is None:
                 continue
             mem = us[us["strat"] == strat]
-            fb = next((fg for fg in groups if fac in fg), [f for f in FACIES_ORDER if not any(f in fg for fg in groups)])
+            fb = next((fg for fg in groups if fac in fg),
+                      [f for f in FACIES_ORDER if not any(f in fg for fg in groups)])
             rest = ul[ul["facies"].isin(fb) & ~ul["id"].isin(mem["id"])]
-            cand[(litho, strat)] = (_mwu(np.log(mem["F"].to_numpy(float)), np.log(rest["F"].to_numpy(float))),
-                                    _mwu(np.log(mem["ECs"].to_numpy(float)), np.log(rest["ECs"].to_numpy(float))))
+            cand[(row, strat)] = (_mwu(np.log(mem["F"].to_numpy(float)), np.log(rest["F"].to_numpy(float))),
+                                  _mwu(np.log(mem["ECs"].to_numpy(float)), np.log(rest["ECs"].to_numpy(float))))
     af = _fdr({k: v[0] for k, v in cand.items()})
     ae = _fdr({k: v[1] for k, v in cand.items()})
-    for (litho, strat) in cand:
-        if min(af[(litho, strat)], ae[(litho, strat)]) < alpha:
-            out[litho]["unit"].append([strat])
+    for (row, strat) in cand:
+        if min(af[(row, strat)], ae[(row, strat)]) < alpha:
+            out[row]["unit"].append([strat])
     return out
 
 

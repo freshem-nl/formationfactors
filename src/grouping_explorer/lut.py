@@ -6,6 +6,7 @@ does for FRESHEM_LUT_VERSION=v5 and FRESHEM_LUT_INSITU=0 (the v5g / v5n runs):
     1b  Boom Clay (REGIS NMRUBO, k and kz): derived distribution (side_avenue_distributions.json)
     2   facies groups: (lithoclass, facies) -> remaining rows of that lithoclass and facies
     3   lithoclass statistics -> remaining rows of the lithoclass
+    Merged lithoclasses ("zm+zg", lab.rows) apply every step to the look-up rows of all their lithoclasses.
     4   gravel and shells: F derived (phi^-m), ECs of the generic zg statistics; anthropogenic: generic zm
     +   open water (unit 8000): F = 1, ECs = 0
 """
@@ -72,7 +73,7 @@ def build(ev: dict, boom: bool = True, side_file=FN_SIDE) -> pd.DataFrame:
             continue
         for strat in g["members"]:
             allowed = t.loc[t["strat_match"] == strat, "facies"].dropna().unique()
-            m = ((t["LITHOKLASSE_CD"] == g["litho"]) & t["facies"].isin(allowed)
+            m = (t["LITHOKLASSE_CD"].isin(g["lithos"]) & t["facies"].isin(allowed)
                  & t["strat_match"].astype(str).str.startswith(strat))
             _fill(t, m, *stats_of(g), f"{g['litho']}-[{'+'.join(g['members'])}]")
     side = json.loads(side_file.read_text()) if side_file and side_file.exists() else None
@@ -86,16 +87,19 @@ def build(ev: dict, boom: bool = True, side_file=FN_SIDE) -> pd.DataFrame:
     for g in (g for g in groups if g["level"] == "facies"):
         if g["n"] == 0:
             continue
-        m = empty() & (t["LITHOKLASSE_CD"] == g["litho"]) & t["facies"].isin(g["members"])
+        m = empty() & t["LITHOKLASSE_CD"].isin(g["lithos"]) & t["facies"].isin(g["members"])
         _fill(t, m, *stats_of(g), f"{g['litho']}-[{'+'.join(g['members'])}]")
     # 3 lithoclass
     for g in (g for g in groups if g["level"] == "litho"):
         if g["n"] == 0:
             continue
-        m = empty() & (t["LITHOKLASSE_CD"] == g["litho"])
+        m = empty() & t["LITHOKLASSE_CD"].isin(g["lithos"])
         _fill(t, m, *stats_of(g), g["litho"])
     # 4 gravel, shells, anthropogenic
-    zg = next(g for g in groups if g["id"] == "zg|litho")
+    def generic(litho):  # lithoclass statistics of the row that holds `litho` (zm+zg when merged)
+        return next(g for g in groups if g["level"] == "litho" and litho in g["lithos"])
+
+    zg = generic("zg")
     if side:
         for litho, key in (("g", "gravel"), ("sch", "shells")):
             m = empty() & (t["LITHOKLASSE_CD"] == litho)
@@ -105,9 +109,9 @@ def build(ev: dict, boom: bool = True, side_file=FN_SIDE) -> pd.DataFrame:
         for litho, f in (("g", 6.5), ("sch", 5.0)):
             m = empty() & (t["LITHOKLASSE_CD"] == litho)
             _fill(t, m, f, 0.0, 0.0, 0.0, np.nan, "", "literatuur", "norm")
-    zm = next(g for g in groups if g["id"] == "zm|litho")
+    zm = generic("zm")
     m = empty() & (t["LITHOKLASSE_CD"] == "a")
-    _fill(t, m, *stats_of(zm), "zm")
+    _fill(t, m, *stats_of(zm), zm["litho"])
     t = t[COLS]
     water = pd.DataFrame({"LITHOKLASSE_CD": list(LITHO_INDEX), "lithoclass_id": list(LITHO_INDEX.values())}).assign(
         unit_cd="WATER", unit_nr=WATER_CODE, facies="water", strat_short_name="WATER", strat_match="WATER",

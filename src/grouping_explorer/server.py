@@ -7,7 +7,7 @@ then open http://127.0.0.1:8050. Run frames.py once first (see README.md).
 API (JSON):
     GET  /api/init                         presets, option labels, lithoclasses, facies, status
     POST /api/evaluate  {grouping, options}  samples, group statistics and tests (synchronous, < 1 s)
-    POST /api/suggest   {options}            test-based grouping for the current samples
+    POST /api/suggest   {options, merge_lithos}  test-based grouping for the current samples
     POST /api/run       {grouping, options, boom}  starts (or reuses) a flight-line evaluation -> {id}
     GET  /api/result?id=&ref=              progress and summary against a reference run
     GET  /api/section?id=&ref=&area=&line= one line: layers with Cl classes of the run and of the reference
@@ -281,11 +281,12 @@ def evaluate_payload(body):
     ev = lab.evaluate(body["grouping"], o)
     s = lab.samples(o)
     units = {}
-    for litho in lab.LITHOS:
-        us = s[~s["excluded"] & s["strat_ok"] & (s["litho"] == litho)]
-        units[litho] = {k: int(v) for k, v in us["strat"].value_counts().items()}
+    for r in ev["rows"]:
+        us = s[~s["excluded"] & s["strat_ok"] & s["litho"].isin(r["lithos"])]
+        units[r["key"]] = {k: int(v) for k, v in us["strat"].value_counts().items()}
     smp = s.drop(columns=["X_RD_m", "Y_RD_m"]).to_dict(orient="records")
-    return {"groups": ev["groups"], "n_samples": ev["n_samples"], "samples": smp, "units": units}
+    return {"groups": ev["groups"], "n_samples": ev["n_samples"], "samples": smp, "units": units,
+            "rows": ev["rows"], "litho_tests": ev["litho_tests"]}
 
 
 def lut_csv(body, model):
@@ -360,7 +361,7 @@ class Handler(BaseHTTPRequestHandler):
             if u.path == "/api/evaluate":
                 return self._json(evaluate_payload(body))
             if u.path == "/api/suggest":
-                return self._json({"grouping": lab.suggest(body.get("options"))})
+                return self._json({"grouping": lab.suggest(body.get("options"), merge_lithos=body.get("merge_lithos", True))})
             if u.path == "/api/run":
                 boom = body.get("boom", True)
                 rid = run_key(body["grouping"], body.get("options"), boom)

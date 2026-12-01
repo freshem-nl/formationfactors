@@ -74,11 +74,52 @@ class SampleOptions(unittest.TestCase):
 
     def test_suggest_returns_valid_grouping(self):
         g = lab.suggest({"types": ["disturbed", "insitu_unpaired"], "ecs_floor": "missing"})
-        self.assertEqual(set(g), set(lab.LITHOS))
+        members = [m for k in g for m in k.split("+")]
+        self.assertEqual(sorted(members), sorted(lab.LITHOS))  # every lithoclass in exactly one row
+        self.assertEqual(set(g), {k for k, _, _ in lab.rows(g)})
         for litho, v in g.items():
             fac = [f for grp in v["facies"] for f in grp]
             self.assertEqual(len(fac), len(set(fac)), litho)
             self.assertTrue(set(fac) <= set(lab.FACIES_ORDER))
+
+
+@unittest.skipUnless(lab.FN_LAB.exists(), "lab table missing")
+class MergedLithoclasses(unittest.TestCase):
+    def test_merged_row_pools_samples_and_fills_both_lithoclasses(self):
+        p = lab.presets().get("v5g")
+        if p is None:
+            self.skipTest("preset missing")
+        g = {k: v for k, v in p["grouping"].items() if k not in ("zm", "zg")}
+        g["zm+zg"] = {"unit": [], "facies": [["marien"]]}
+        ev = lab.evaluate(g, p["options"])
+        row = next(x for x in ev["groups"] if x["id"] == "zm+zg|litho")
+        single = lab.evaluate(p["grouping"], p["options"])
+        nz = sum(x["n"] for x in single["groups"] if x["id"] in ("zm|litho", "zg|litho"))
+        self.assertEqual(row["n"], nz)
+        t = lut.build(ev)
+        lab_rows = t[t["groepering_statistiek"] == "zm+zg"]
+        self.assertEqual(set(lab_rows["LITHOKLASSE_CD"]), {"zm", "zg", "a"})  # a: generic statistics of zm's row
+        mar = t[t["groepering_statistiek"] == "zm+zg-[marien]"]
+        self.assertEqual(set(mar["LITHOKLASSE_CD"]), {"zm", "zg"})
+        # gravel / shells take ECs of the row with zg, anthropogenic the row with zm
+        gravel = (t["LITHOKLASSE_CD"] == "g") & (t["unit_cd"] != "WATER")
+        self.assertTrue(np.allclose(t.loc[gravel, "mean_dist_surfcond"].dropna(),
+                                    row["mean_log_surfcond"]))
+        lt = ev["litho_tests"]
+        self.assertEqual(len(lt["rows_dunn_ff"]), len(ev["rows"]))
+
+    def test_dunn_matches_scikit_posthocs(self):
+        try:
+            import scikit_posthocs as skp
+        except ImportError:
+            self.skipTest("scikit-posthocs missing")
+        rng = np.random.default_rng(1)
+        vals = [rng.normal(m, 1, n) for m, n in ((0, 12), (0.4, 20), (1.2, 9))]
+        df = pd.DataFrame({"v": np.concatenate(vals), "g": np.repeat([0, 1, 2], [12, 20, 9])})
+        ref = skp.posthoc_dunn(df, "v", "g", p_adjust="fdr_bh").to_numpy()
+        mine = lab.dunn_fdr(vals)
+        iu = np.triu_indices(3, 1)
+        np.testing.assert_allclose(mine[iu], ref[iu], rtol=1e-8)
 
 
 def frames_available():

@@ -35,19 +35,31 @@ and side avenues come from.
   Mann-Whitney p against the rest (FDR). For a unit group the rest is the facies group it would otherwise get; for a
   facies group it is the rest of the lithoclass. A lithoclass box shows the Kruskal-Wallis p over its groups.
   Undo is Ctrl+Z.
-- **Suggest from tests** builds a grouping from the current samples. Facies are merged with Dunn's test while
-  p ≥ α, and units become a unit group when they differ from their facies group (Mann-Whitney, FDR). It is a
-  starting point: v5g also contains expert decisions (NIHO/NIBA kept, zm-OO not split).
+- **Lithoclasses:** drag a lithoclass chip (row header) onto another lithoclass to merge the two, and ⇹ splits them
+  again. A merged row ("zm+zg") pools the samples of its lithoclasses at every level, so the unit, facies and
+  lithoclass statistics are pooled, and all look-up rows of these lithoclasses get them. Gravel and shells take the
+  ECs of the row that holds zg, and anthropogenic the statistics of the row that holds zm. Merging keeps the facies
+  groups of the larger lithoclass and the unit groups of both. The matrix above the board gives Kruskal-Wallis and
+  Dunn (FDR, as scikit-posthocs in the statistics scripts) between the single lithoclasses, for ln F (top) and
+  ln ECs (bottom); click a cell to merge. When rows are merged, a second matrix tests the current rows. Example,
+  v5g samples: zm–zg differ in ECs (p < 0.001) but not in F (p 0.33); zf–zm differ in neither (F 0.99, ECs 0.40).
+- **Suggest from tests** builds a grouping from the current samples. With "incl. lithoclasses" ticked, neighbouring
+  lithoclasses (v, k, kz, zf, zm, zg) are first merged while neither F nor ECs differs (Dunn, FDR, p ≥ α). Then
+  facies are merged the same way within each lithoclass, and units become a unit group when they differ from their
+  facies group (Mann-Whitney, FDR). It is a starting point: v5g also contains expert decisions (NIHO/NIBA kept,
+  zm-OO not split).
 - **Plot:** F against ECs (log axes) for the selected lithoclass. The selected group gets an outline (convex hull)
   and a dashed box with the mean ± 1σ of ln F and ln ECs, which is what the Monte Carlo draws from. "All groups"
-  draws every group of the lithoclass.
+  draws every group of the lithoclass, and "colour by lithoclass" shows which lithoclass each sample of a merged
+  row comes from.
 - **Flight lines:** after each change the app reruns the chain on the test set (3 areas × 16 lines, about 218,000
   HEM layers, plus 562 validation measurements). It shows the share of layers whose Cl class changes against
   the reference (q25, q50, q75), the class-change histogram, validation scores (measurements from 1980 on) and a
   section per line (class change, or the Cl classes of either run).
 - **Export:** the GeoTOP or REGIS look-up table of the current grouping, in the format of
   `look_up_table_monte_carlo.py` (usable in the full hem2chloride run), and the grouping as JSON (Import reads it
-  back). `?preset=v5n&ref=v5g&litho=zm` in the URL sets the starting point.
+  back). `?preset=v5n&ref=v5g&litho=zm&merge=zm%2Bzg` in the URL sets the starting point (`merge`: comma-separated
+  merges, `+` written as `%2B`).
 
 ## How the calculation is kept fast
 

@@ -13,6 +13,7 @@
     <label>Start from <select id="preset"></select></label>
     <button id="btn-reset" title="Back to the selected preset (grouping and sample options)">Reset</button>
     <button id="btn-suggest" title="Groups from Kruskal-Wallis / Dunn and Mann-Whitney tests on the current samples">Suggest from tests</button>
+    <label title="let the suggestion merge neighbouring lithoclasses that do not differ (Dunn, F and ECs)"><input type="checkbox" id="suggest-litho" checked> incl. lithoclasses</label>
     <button id="btn-undo" title="Undo (Ctrl+Z)">Undo</button>
     <span class="sep"></span>
     <label>Compare with <select id="ref"></select></label>
@@ -41,9 +42,11 @@
   <section class="panel" id="board-panel">
     <div class="panel-head">
       <h2>Groups</h2>
-      <span class="muted">Drag chips between boxes to merge or split. Unit groups override facies groups, facies
-        groups override the lithoclass. Click a box to show its samples.</span>
+      <span class="muted">Drag chips between boxes to merge or split; drag a lithoclass chip onto another lithoclass to
+        merge the two (all their samples pooled). Unit groups override facies groups, facies groups override the
+        lithoclass. Click a box to show its samples.</span>
     </div>
+    <div id="litho-tests"></div>
     <div id="board"></div>
   </section>
 
@@ -54,6 +57,7 @@
         <label><input type="checkbox" id="show-hull" checked> outline</label>
         <label><input type="checkbox" id="show-ell" checked> ±1σ</label>
         <label><input type="checkbox" id="show-all"> all groups</label>
+        <label><input type="checkbox" id="by-litho"> colour by lithoclass</label>
       </span>
     </div>
     <div id="plot"></div>
