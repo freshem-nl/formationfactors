@@ -6,6 +6,7 @@ import scipy.stats as st
 
 from scipy.integrate import quad
 from pathlib import Path
+import os
 
 
 def archie(poros, m):
@@ -70,11 +71,10 @@ def plot_dist(litho, F, dist, fn=None, title=None):
 
 
 #%% Paths
+# run from basedir, assuming script resides in subdir of src/
+os.chdir(os.path.join(os.path.dirname(__file__), "..", ".."))
 
-path_input = Path(
-    r"C:\Users\dam_re\OneDrive - Stichting Deltares\Documents\Projecten"
-    r"\FRESHEM\scripts\formationfactors\data\3-input"
-)
+path_input = Path("data/3-input")
 
 path_output = Path("data/4-output/unc_propagation_shellsgravel")
 
@@ -84,7 +84,7 @@ fn_labresults_full = (
     ""
 )
 
-
+path_output.mkdir(exist_ok=True,parents=True)
 
 SIP5 = True # include (True) of exclude (False) SIP5
 
@@ -181,10 +181,10 @@ print(f"median      = {m_dist.median():.3f}")
 #%% Porosity data
 
 # Measured porosity ranges
-poros_shells = [0.36, 0.502]
+poros_shells = [0.36, 0.502] # gebaseerd op 14 metingen in dataset die lithologie schelpen hebben, zie mail Ronald " Porositeitsmetingen topintegraal voor 'schelpen' en/of 'grind'?" van 26-08-26
 n_samples_shells = 14
 
-poros_gravel = [0.245, 0.346]
+poros_gravel = [0.245, 0.346] # gebaseerd op 16 metingen in dataset die lithoklasse grind hebben, zie mail Ronald " Porositeitsmetingen topintegraal voor 'schelpen' en/of 'grind'?" van 26-08-26
 n_samples_gravel = 16
 
 characteristics = {
@@ -297,6 +297,11 @@ if __name__ == "__main__":
             scale=scale
         )
 
+        characteristics[litho]["FF"] = {
+            "dist": fitted_dist,
+            "samples": F
+        }
+
         print(
             f"\nFF {litho}:"
             f"\nsigma_log = {shape:.3f}"
@@ -308,10 +313,10 @@ if __name__ == "__main__":
         rows.append(
             {
                 "parameter": litho,
-                "FF scale": round(scale, 1),
-                "FF mu_log": round(np.log(scale), 2),
-                "FF MSD": round(np.exp(shape), 2),
-                "FF sigma_log": round(shape, 2),
+                "FF scale": scale,
+                "FF mu_log": np.log(scale),
+                "FF MSD": np.exp(shape),
+                "FF sigma_log": shape,
             }
         )
 
@@ -334,7 +339,134 @@ if __name__ == "__main__":
     )
 
     print("\nResults:")
-    print(results_df)
+    print(results_df.round(2))
+
+
+
+#%%
+# create standard dataframe with results for Monte Carlo uncertainty propagation
+
+    results_for_monte_carlo = pd.DataFrame(
+        {"LITHOKLASSE_CD": ["sch","g"],
+         "n_poros":[n_samples_shells,n_samples_gravel],
+         "n_m": [len(m_data), len(m_data)],
+         "mean_log_ff":[results_df.loc[results_df["parameter"]=="shells","FF mu_log"].values[0],
+                        results_df.loc[results_df["parameter"]=="gravel","FF mu_log"].values[0]],
+         "std_log_ff":[results_df.loc[results_df["parameter"]=="shells","FF sigma_log"].values[0],
+                       results_df.loc[results_df["parameter"]=="gravel","FF sigma_log"].values[0]]                       
+                        })
+
+    results_for_monte_carlo.to_csv(
+        path_output / "FF_shells_gravel_for_monte_carlo.csv",
+        index=False
+    )
+
+
+#%%
+# plot porosity distributions
+import numpy as np
+import matplotlib.pyplot as plt
+
+fig, ax = plt.subplots(figsize=(7, 5))
+
+colors = {
+    "shells": "tab:blue",
+    "gravel": "tab:orange"
+}
+
+for litho in ["shells", "gravel"]:
+
+    dist = characteristics[litho]["poros"]["dist"]
+    xmin, xmax = characteristics[litho]["poros"]["range"]
+
+    # x-values in normal porosity space
+    x = np.linspace(
+        dist.ppf(0.001),
+        dist.ppf(0.999),
+        500
+    )
+
+    # Probability density
+    pdf = dist.pdf(x)
+
+    ax.plot(
+        x,
+        pdf,
+        color=colors[litho],
+        lw=2,
+        label=litho.capitalize()
+    )
+
+    # Show measured min/max
+    ax.axvline(xmin, color=colors[litho], ls="--", alpha=0.6)
+    ax.axvline(xmax, color=colors[litho], ls="--", alpha=0.6)
+
+
+ax.set_xlabel("Porosity [-]")
+ax.set_ylabel("Probability density")
+ax.legend()
+ax.grid(alpha=0.2)
+
+plt.tight_layout()
+plt.show()
+
+#%%
+# plot distribution of FF
+
+#%% Plot FF distributions
+
+fig, ax = plt.subplots(figsize=(7, 5))
+
+colors = {
+    "shells": "tab:blue",
+    "gravel": "tab:orange"
+}
+
+for litho in ["shells", "gravel"]:
+
+    dist = characteristics[litho]["FF"]["dist"]
+
+    # x-values in normal FF space
+    x = np.linspace(
+        dist.ppf(0.001),
+        dist.ppf(0.999),
+        500
+    )
+
+    # Probability density
+    pdf = dist.pdf(x)
+
+    ax.plot(
+        x,
+        pdf,
+        color=colors[litho],
+        lw=2,
+        label=litho.capitalize()
+    )
+
+    # Median (= scale for lognormal distribution)
+    ax.axvline(
+        dist.median(),
+        color=colors[litho],
+        ls="--",
+        alpha=0.7
+    )
+
+
+ax.set_xlabel("Formation factor [-]")
+ax.set_ylabel("Probability density")
+ax.legend()
+ax.grid(alpha=0.2)
+
+plt.tight_layout()
+
+plt.savefig(
+    path_output / "FF_shells_gravel.png",
+    dpi=300,
+    bbox_inches="tight"
+)
+
+plt.show()
 
 #%%
 
