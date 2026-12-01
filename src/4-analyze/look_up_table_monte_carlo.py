@@ -35,6 +35,22 @@ path_sample_data = f"{path_input}/20260304_tbl20_WPchloride_FFdata_with_facies.c
 RUN_TAG = os.environ.get("FRESHEM_RUN_TAG", "")
 OUT_ROOT = "data/4-output/ff_ecs_uncertainty" + (f"_{RUN_TAG}" if RUN_TAG else "")
 SIP5 = os.environ.get("FRESHEM_SIP5", "0") == "1" # include (True) of exclude (False) SIP5
+#   FRESHEM_LUT_VERSION  "v4" (default, the published tables) or "v5": v4 plus
+#     - unit-specific statistics of the in-situ samples without a disturbed twin (deep units, n >= N_MIN_INSITU)
+#     - derived distributions for Boom Clay (REGIS NMRUBO, k and kz), shells and gravel
+#       (src/4-analyze/side_avenue_distributions.py, run that first)
+#     - open water (unit WATER_CODE, as labelled by hem2chloride): F = 1, ECs = 0
+LUT_VERSION = os.environ.get("FRESHEM_LUT_VERSION", "v4")
+FN_LAB = Path(os.environ.get("FRESHEM_LAB_FILE", "data/3-input/lab_results/20260304_tbl20_WPchloride_FFdata.xlsx"))
+FN_SIDE = Path(f"{OUT_ROOT}/side_avenues/side_avenue_distributions.json")
+N_MIN_INSITU = 5
+INSITU = os.environ.get("FRESHEM_LUT_INSITU", "1") == "1"  # "0": v5 without the in-situ unit statistics
+INSITU_UNITS = None if INSITU else []  # None: every unit with enough in-situ samples
+LUT_NAME = LUT_VERSION + ("" if INSITU or LUT_VERSION != "v5" else "_noinsitu")
+WATER_CODE = 8000  # hem2chloride.WATER_CODE
+#   FRESHEM_ECS_FLOOR  "value" or "missing": ECs at the reporting floor in the in-situ unit statistics (as in the
+#                      statistics scripts, which make the other groups)
+ECS_FLOOR = os.environ.get("FRESHEM_ECS_FLOOR", "value")
 
 if SIP5 == True:
     print("SIP3 + SIP5 measurements")
@@ -250,6 +266,19 @@ special_stats = [
     ("kz", "BX+DRGI", ["BX", "DRGI"]) #DRGI niet voor DRUI denk ik 
 ]
 
+#   FRESHEM_GROUPING="tests": unit groups that differ significantly from the rest of their facies group (Kruskal-Wallis
+#   / Dunn and Mann-Whitney, alpha 0.1, FDR, n >= 5), on the disturbed + unpaired in-situ samples, ECs floor missing;
+#   NIHO and NIBA kept by expert judgement
+if os.environ.get("FRESHEM_GROUPING", "v4") == "tests":
+    special_stats = [
+        ("v", "NIHO", ["NIHO"]), ("v", "NIBA", ["NIBA"]),
+        ("k", "NAWA", ["NAWA"]), ("k", "NAWO", ["NAWO"]),
+        ("kz", "EC", ["EC"]), ("kz", "WA", ["WA"]), ("kz", "DRGI", ["DRGI"]), ("kz", "NAWO", ["NAWO"]),
+        ("zf", "NAWO", ["NAWO"]),
+        ("zm", "NASC", ["NASC"]), ("zm", "URVE", ["URVE"]), ("zm", "NAZA", ["NAZA"]),
+        ("zg", "PZ", ["PZ"]), ("zg", "URVE", ["URVE"]),
+    ]
+
 for litho, strat_group, strats in special_stats:
     # haal waarden uit stratlitho resultaten tabel
     strat_stats = results_strat_litho.loc[
@@ -297,6 +326,83 @@ for litho, strat_group, strats in special_stats:
 
 
 #%% 
+
+# =============================================================================
+# 1b (v5). unit-specifieke statistiek van in-situ monsters zonder verstoorde tweeling, en Boomse klei
+# =============================================================================
+
+def insitu_unit_stats(fn_lab, sip5, n_min=N_MIN_INSITU):
+    """ln-statistics of the in-situ samples (FF_inSitu, FF_inSitu_h) without a disturbed twin, per
+    unit x lithoclass, and per unit for the pooled sand classes (zf, zm, zg), where n >= n_min.
+
+    The twin of an in-situ sample (Fi###) is the disturbed sample Fd### of the same borehole. Units are the
+    stratigraphy codes of the lab table without the -MG/-WG suffix. The pooled sand statistics apply to the
+    sand classes of the unit without statistics of their own."""
+    lab = pd.read_excel(fn_lab, keep_default_na=False, na_values=["", " ", "NULL", "NaN"])
+    ff, ecs = "SIP3_FormationFactor_F_3W_unitless", "SIP3_SurfCond_Sigmas_3W_S/m"
+    if sip5:
+        m5 = lab[ecs].isna() & (lab["FF_SIP5"] == "Yes")
+        lab.loc[m5, [ecs, ff]] = lab.loc[m5, ["SIP5_SurfCond_Sigmas_S/m", "SIP5_FormationFactor_F5_unitless"]].values
+    lab["insitu"] = lab["Type_name"].str.contains("inSitu")
+    lab["key"] = lab["Boornummer"] + "_" + lab["Sample_Nr"].str[2:]
+    lab["litho"] = lab["LITHOKLASSE_CD"].fillna(lab["StratLithoklasse"].str[-2:])
+    lab["unit"] = lab["Stratigrafie"].str.replace("-(MG|WG)", "", regex=True)
+    twins = set(lab.loc[~lab.insitu, "key"])
+    u = lab[lab.insitu & ~lab["key"].isin(twins) & lab[ff].notna() & lab[ecs].notna()]
+    rows = []
+
+    def stats(g, litho_group, lithos, unit):
+        e = g[ecs].astype(float)
+        if ECS_FLOOR == "missing":
+            e = e[e > 1.01e-4]
+        lf, le = np.log(g[ff].astype(float)), np.log(e)
+        return {"unit": unit, "group": f"{litho_group}-[{unit} in situ]", "lithos": lithos, "n": len(g),
+                "mean_log_ff": lf.mean(), "std_log_ff": lf.std(), "mean_log_surfcond": le.mean(),
+                "std_log_surfcond": le.std(), "depth_median": g["SampleTop_m"].median()}
+
+    for unit, gu in u.groupby("unit"):
+        done = []
+        for lit, g in gu.groupby("litho"):
+            if len(g) >= n_min:
+                rows.append(stats(g, lit, [lit], unit))
+                done.append(lit)
+        sand = gu[gu.litho.isin(["zf", "zm", "zg"])]
+        rest = [l for l in ["zf", "zm", "zg"] if l not in done]
+        if len(sand) >= n_min and rest:
+            rows.append(stats(sand, "z", rest, unit))
+    return pd.DataFrame(rows)
+
+
+if LUT_VERSION == "v5":
+    insitu_stats = insitu_unit_stats(FN_LAB, SIP5)
+    if INSITU_UNITS is not None:
+        insitu_stats = insitu_stats[insitu_stats.unit.isin(INSITU_UNITS)]
+    print("in-situ unit statistics:")
+    print(insitu_stats[["group", "lithos", "n", "mean_log_ff", "mean_log_surfcond", "depth_median"]])
+    for _, r in insitu_stats.iterrows():
+        mask = (lookup_table["LITHOKLASSE_CD"].isin(r["lithos"])
+                & lookup_table["strat_match"].str.startswith(r["unit"]).fillna(False)
+                & lookup_table["mean_dist_ff"].isna())
+        lookup_table.loc[mask, ["mean_dist_ff", "mean_dist_surfcond", "std_dist_ff", "std_dist_surfcond", "n"]] = [
+            r["mean_log_ff"], r["mean_log_surfcond"], r["std_log_ff"], r["std_log_surfcond"], r["n"]]
+        lookup_table.loc[mask, "dist_type"] = "lognorm"
+        lookup_table.loc[mask, "statistiek_literatuur"] = "statistiek"
+        lookup_table.loc[mask, "groepering_statistiek"] = r["group"]
+        print(f"  {r['group']}: {int(mask.sum())} look-up rows")
+
+    import json
+    if not FN_SIDE.exists():
+        raise FileNotFoundError(f"{FN_SIDE}: run src/4-analyze/side_avenue_distributions.py first")
+    side = json.loads(FN_SIDE.read_text())
+    # Boom Clay: F from the HEM resistivity of the unit, ECs prior 0.01-0.05 S/m (a unit property: k and kz)
+    b = side["boom"]
+    mask = lookup_table["unit_cd"].str.startswith("NMRUBO") & lookup_table["LITHOKLASSE_CD"].isin(["k", "kz"])
+    lookup_table.loc[mask, ["mean_dist_ff", "mean_dist_surfcond", "std_dist_ff", "std_dist_surfcond", "n"]] = [
+        b["F_mu_ln"], b["ECs_mu_ln"], b["F_sigma_ln"], b["ECs_sigma_ln"], np.nan]
+    lookup_table.loc[mask, "dist_type"] = "lognorm"
+    lookup_table.loc[mask, "statistiek_literatuur"] = "afgeleid"
+    lookup_table.loc[mask, "groepering_statistiek"] = "k-[RUBO HEM]"
+    print(f"  Boom Clay: {int(mask.sum())} look-up rows")
 
 # =============================================================================
 # 2. Vul lookup-tabel met facies-binnen-litho statistieken
@@ -412,6 +518,19 @@ lookup_table = lookup_table.drop(
 # =============================================================================
 
 lithoklasse_uit_literatuur = ["a", "g", "sch"]
+if LUT_VERSION == "v5":  # gravel and shells: derived F = phi^-m, ECs of the generic zg statistics
+    zg = lookup_table.loc[(lookup_table["LITHOKLASSE_CD"] == "zg") & (lookup_table["groepering_statistiek"] == "zg")]
+    if zg.empty:
+        raise ValueError("no row with the generic statistics of lithoclass 'zg'")
+    zg = zg.iloc[0]
+    for litho, key in [("g", "gravel"), ("sch", "shells")]:
+        mask = (lookup_table["LITHOKLASSE_CD"] == litho) & lookup_table["mean_dist_ff"].isna()
+        lookup_table.loc[mask, ["mean_dist_ff", "std_dist_ff", "mean_dist_surfcond", "std_dist_surfcond", "n"]] = [
+            side[key]["F_mu_ln"], side[key]["F_sigma_ln"], zg["mean_dist_surfcond"], zg["std_dist_surfcond"], np.nan]
+        lookup_table.loc[mask, "dist_type"] = "lognorm"
+        lookup_table.loc[mask, "statistiek_literatuur"] = "afgeleid"
+        lookup_table.loc[mask, "groepering_statistiek"] = f"{litho}-[phi^-m]"
+    lithoklasse_uit_literatuur = ["a"]
 
 
 for litho in lithoklasse_uit_literatuur:
@@ -499,6 +618,13 @@ column_order = [
 
 lookup_table = lookup_table[column_order]
 
+if LUT_VERSION == "v5":  # open water: F = 1 and ECs = 0, for every lithoclass (hem2chloride samples class 1)
+    water = df_litho_naam.assign(unit_cd="WATER", unit_nr=WATER_CODE, facies="water", strat_short_name="WATER",
+                                 strat_match="WATER", mean_dist_ff=1.0, std_dist_ff=0.0, mean_dist_surfcond=0.0,
+                                 std_dist_surfcond=0.0, dist_type="norm", statistiek_literatuur="literatuur",
+                                 groepering_statistiek="water", n=np.nan)
+    lookup_table = pd.concat([lookup_table, water[column_order]], ignore_index=True)
+
 lookup_table_geotop = lookup_table.loc[(lookup_table["unit_nr"] == 0) | (lookup_table["unit_nr"] >= 1000)]
 lookup_table_regis = lookup_table.loc[(lookup_table["unit_nr"] > 0) & (lookup_table["unit_nr"] < 1000)]
 
@@ -548,8 +674,10 @@ lookup_excel_regis.columns = pd.MultiIndex.from_tuples(
 # lookup_excel_geotop.to_excel(f"{path_monte_carlo}/look_up_table_ff_ECs_geotop.xlsx")
 # lookup_excel_regis.to_excel(f"{path_monte_carlo}/look_up_table_ff_ECs_regis.xlsx")
 
-lookup_excel.to_csv(f"{path_monte_carlo}/look_up_table_ff_ECs_v4_ln{str_sip}.csv", index=False)
-lookup_excel_geotop.to_csv(f"{path_monte_carlo}/look_up_table_ff_ECs_geotop_v4_ln{str_sip}.csv", index=False)
-lookup_excel_regis.to_csv(f"{path_monte_carlo}/look_up_table_ff_ECs_regis_v4_ln{str_sip}.csv", index=False)
+lookup_excel.to_csv(f"{path_monte_carlo}/look_up_table_ff_ECs_{LUT_NAME}_ln{str_sip}.csv", index=False)
+lookup_excel_geotop.to_csv(f"{path_monte_carlo}/look_up_table_ff_ECs_geotop_{LUT_NAME}_ln{str_sip}.csv", index=False)
+lookup_excel_regis.to_csv(f"{path_monte_carlo}/look_up_table_ff_ECs_regis_{LUT_NAME}_ln{str_sip}.csv", index=False)
+if LUT_VERSION == "v5" and INSITU:
+    insitu_stats.to_csv(f"{path_monte_carlo}/insitu_unit_statistics.csv", index=False)
 
 #%%

@@ -24,7 +24,7 @@ LITHO, STRAT, STRATLITHO = "LITHOKLASSE_CD", "Stratigrafie", "StratLithoklasse"
 
 FACIES_CODES = {
     "marien": ["NAWA", "NAWO", "NAZA", "NAWOBE", "EE", "OO", "MS", "OOSP", "BR", "WAWO"],
-    "fluviatiel": ["URTY", "URVE", "AP", "BXSI", "UR", "PZ", "EC", "ST", "WA", "KK", "KW"],
+    "fluviatiel": ["URTY", "URVE", "AP", "BXSI", "UR", "PZ", "EC", "ST", "WA", "KK", "KW", "KR", "SY"],
     "glaciaal": ["DRGI", "DRGIGA", "PENI", "PE", "DRUI"],
     "eolisch": ["BX", "DN", "BXWI", "BXKO", "NASC"],
     "organisch": ["NIHO", "NIBA", "NI"],

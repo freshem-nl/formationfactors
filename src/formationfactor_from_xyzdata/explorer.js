@@ -325,7 +325,7 @@ function renderChart(chloride = false) {
         const view = chlorideView || [0,Math.max(maxX*1.06, .001),0,Math.max(maxY*1.08,.001)];
         const [a,b,c,d] = view;
         chartScales = {
-            px:x=>box.left+((360*x-450)/1000-a)/(b-a)*(box.right-box.left),
+            px:x=>box.left+(x-a)/(b-a)*(box.right-box.left),
             py:y=>box.bottom-(y-c)/(d-c)*(box.bottom-box.top), view
         };
     }
@@ -339,7 +339,7 @@ function renderChart(chloride = false) {
     for (let i=0;i<=6;i++) {
         const xv = chloride ? x0+(x1-x0)*i/6 : inverseX(x0+(x1-x0)*i/6);
         const yv = chloride ? y0+(y1-y0)*i/6 : inverseY(y0+(y1-y0)*i/6);
-        const x = px(chloride ? 1.25+(1000/360)*xv : xv), y = py(yv);
+        const x = px(xv), y = py(yv);
         svg.append(svgElement("line",{x1:x,x2:x,y1:box.top,y2:box.bottom,stroke:"#e3eaed"}));
         svg.append(svgElement("line",{x1:box.left,x2:box.right,y1:y,y2:y,stroke:"#e3eaed"}));
         svg.append(svgElement("text",{x,y:box.bottom+25,"text-anchor":"middle",fill:"#526a78","font-size":12},Number(xv.toPrecision(3)).toString()));
@@ -349,23 +349,25 @@ function renderChart(chloride = false) {
     svg.append(svgElement("text",{transform:"translate(19 225) rotate(-90)","text-anchor":"middle",fill:"#203343","font-size":15},"EC bulk at 25 \u00b0C (mS/cm)"));
     const chart = svgElement("g",{"clip-path":`url(#${clipId})`});
     const fit = state.fit;
-    for (const [bandFit, color] of [[fit,"#087f86"],[state.fixedFit,"#9251a0"]]) {
-        if (bandFit.draws.length) {
-            const lower = [], upper = [];
-            for (let i=0;i<=60;i++) {
-                const x = bandFit.minX+(bandFit.maxX-bandFit.minX)*i/60;
-                const predicted = bandFit.draws.map(d => d.intercept+d.slope*x).sort((a,b) => a-b);
-                const lo = quantile(predicted,.025), hi = quantile(predicted,.975);
-                if ([px(x),py(lo),py(hi)].every(Number.isFinite)) {
-                    lower.push([px(x),py(lo)]); upper.push([px(x),py(hi)]);
+    if (!chloride) {
+        for (const [bandFit, color] of [[fit,"#087f86"],[state.fixedFit,"#9251a0"]]) {
+            if (bandFit.draws.length) {
+                const lower = [], upper = [];
+                for (let i=0;i<=60;i++) {
+                    const x = bandFit.minX+(bandFit.maxX-bandFit.minX)*i/60;
+                    const predicted = bandFit.draws.map(d => d.intercept+d.slope*x).sort((a,b) => a-b);
+                    const lo = quantile(predicted,.025), hi = quantile(predicted,.975);
+                    if ([px(x),py(lo),py(hi)].every(Number.isFinite)) {
+                        lower.push([px(x),py(lo)]); upper.push([px(x),py(hi)]);
+                    }
                 }
+                if (lower.length) chart.append(svgElement("polygon",{points:[...lower,...upper.reverse()].map(p => p.join(",")).join(" "),fill:color,opacity:.12}));
             }
-            if (lower.length) chart.append(svgElement("polygon",{points:[...lower,...upper.reverse()].map(p => p.join(",")).join(" "),fill:color,opacity:.12}));
         }
     }
     const chartVisible = [];
     for (const r of state.filtered) {
-        const x = px(r[X]), y = py(r[Y]), out = state.reasons.has(r.pair_id);
+        const x = px(chloride ? r.chloride_g_l : r[X]), y = py(r[Y]), out = state.reasons.has(r.pair_id);
         if (!Number.isFinite(x) || !Number.isFinite(y) || x<box.left || x>box.right || y<box.top || y>box.bottom) continue;
         chartVisible.push({r,x,y});
         if (out) chart.append(svgElement("path",{d:`M${x-4},${y-4}l8,8m-8,0l8,-8`,stroke:"#8b969d",opacity:.65,"stroke-width":1.5}));
@@ -376,9 +378,16 @@ function renderChart(chloride = false) {
         if (model.slope === undefined) continue;
         const points = [];
         for (let i=0;i<=200;i++) {
-            const start = chloride ? 1.25 : $("logx").checked ? model.minX : 0;
-            const x = start+(model.maxX-start)*i/200, y = model.intercept+model.slope*x;
-            if (Number.isFinite(px(x)) && Number.isFinite(py(y))) points.push(`${px(x)},${py(y)}`);
+            if (chloride) {
+                const maxCl = x1;
+                const cl = maxCl*i/200;
+                const y = model.intercept+model.slope*(1.25+(1000/360)*cl);
+                if (Number.isFinite(px(cl)) && Number.isFinite(py(y))) points.push(`${px(cl)},${py(y)}`);
+            } else {
+                const start = $("logx").checked ? model.minX : 0;
+                const x = start+(model.maxX-start)*i/200, y = model.intercept+model.slope*x;
+                if (Number.isFinite(px(x)) && Number.isFinite(py(y))) points.push(`${px(x)},${py(y)}`);
+            }
         }
         chart.append(svgElement("polyline",{points:points.join(" "),fill:"none",stroke:model.fixedMinimum?"#9251a0":dashed?"#7b838c":"#173c48","stroke-width":dashed?2:2.8,"stroke-dasharray":dashed?"7,5":"none"}));
     }

@@ -25,7 +25,6 @@ import matplotlib.ticker  # noqa: E402
 import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
 import scipy.stats as st  # noqa: E402
-from scipy.integrate import quad  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -49,10 +48,6 @@ PUBLISHED_DIR = Path(os.environ.get(
 FN_LAB_FULL = Path(os.environ.get("FRESHEM_LAB_FULL",
                                   ROOT / "data/3-input/lab_results/20260126_tbl05_Measurementdata_Full.xlsx"))
 FN_LAB_PREVIOUS = ROOT / "data/3-input/lab_results/20260304_tbl20_WPchloride_FFdata.xlsx"  # basis of the v4 tables
-BOOM_MC = Path(os.environ.get(
-    "FRESHEM_BOOM_MC",
-    "C:/Users/delsman/Nextcloud/FreshEM (Projectfolder)/Team4-Chloride/Results_Monte_Carlo/ZLZ-C3_28-08-26"))
-BOOM_CACHE = ROOT / "data/4-output/boomseklei/rubo_regis_xy.parquet"
 
 LITHO_ORDER = ["v", "k", "kz", "zf", "zm", "zg", "g", "sch", "a"]
 LEVEL_COLOR = {"stratigraphy": "#257de0", "facies": "#f47230", "lithoclass": "#00b894"}
@@ -142,61 +137,9 @@ def sample_counts():
 
 # --- side avenues ------------------------------------------------------------------------------
 
-def d_n(nn):
-    """Expected range of nn draws from N(0, 1)."""
-    f = lambda z: z * nn * st.norm.pdf(z) * st.norm.cdf(z) ** (nn - 1)  # noqa: E731
-    return 2 * quad(f, -np.inf, np.inf, epsabs=1e-10, epsrel=1e-10)[0]
-
-
-def side_shells_gravel(rng, N=1_000_000):
-    """New method of mc_propagation_shellsgravel.py: measured sand m, porosity range -> F = phi^-m."""
-    df = pd.read_excel(FN_LAB_FULL, keep_default_na=False, na_values=["", " ", "NULL", "NaN"])
-    df = df[df.Type_name == "FF_Disturbed"].copy()
-    m5 = df[ECS_COL].isna() & (df["FF_SIP5"] == "Yes")
-    df.loc[m5, [ECS_COL, FF_COL]] = df.loc[m5, ["SIP5_SurfCond_Sigmas_S/m", "SIP5_FormationFactor_F5_unitless"]].values
-    df = df[df[FF_COL].notna() & df[ECS_COL].notna() & df[LITHO].notna() & df["Stratigrafie"].notna()
-            & (df["Stratigrafie"] != "AAOM")]
-    m = df.loc[df[LITHO].isin(["zf", "zm", "zg"]), "CementationExponent_m_unitless"].dropna()
-    s, _, sc = st.lognorm.fit(m, floc=0)
-    mdist = st.lognorm(s=s, scale=sc)
-    out = {"m": {"n": int(len(m)), "median": float(m.median()), "min": float(m.min()), "max": float(m.max()),
-                 "mu_ln": float(np.log(sc)), "sigma_ln": float(s)}}
-    for lit, (lo, hi), nn in [("shells", (0.36, 0.502), 14), ("gravel", (0.245, 0.346), 16)]:
-        mu, sg = 0.5 * (np.log(lo) + np.log(hi)), (np.log(hi) - np.log(lo)) / d_n(nn)
-        F = st.lognorm(s=sg, scale=np.exp(mu)).rvs(N, random_state=rng) ** -mdist.rvs(N, random_state=rng)
-        fs, _, fsc = st.lognorm.fit(F, floc=0)
-        out[lit] = {"poros_range": [lo, hi], "poros_n": nn, "poros_median": float(np.exp(mu)),
-                    "poros_sigma_ln": float(sg), "F_median": float(fsc), "F_mu_ln": float(np.log(fsc)),
-                    "F_sigma_ln": float(fs), "F_p5": float(np.percentile(F, 5)), "F_p95": float(np.percentile(F, 95))}
-    return out
-
-
-def side_boom_clay(rng, N=1_000_000):
-    """boomseklei.py with the z-rounding fix: F from HEM resistivity of REGIS NMRUBOk1 in Zeeland Zuid C3."""
-    import geopandas as gpd
-    res = gpd.read_parquet(BOOM_MC / "ZLZ-C3-3D-sharp_nmc500_hem_sharp_rho_mean.parquet")
-    res["z"] = res["z"].round(1)
-    rubo = gpd.read_parquet(BOOM_CACHE)
-    mg = pd.merge(rubo.reset_index().set_index(["x", "y", "z"]), res.set_index(["x", "y", "z"]),
-                  left_index=True, right_index=True)
-    r = mg["sharp_rho_mean"]
-    fact = 1.39
-    ecw11 = (16 + .45) / .36 / fact
-    p50c = 10 / r.median()
-    zl, zu = st.norm.ppf(.05), st.norm.ppf(.95)
-    sig = (np.log(.05) - np.log(.01)) / (zu - zl)
-    mu = np.log(.01) - zl * sig
-    rd = st.lognorm(*st.lognorm.fit(r))
-    Fd = ecw11 / (10 / rd.rvs(N, random_state=rng)
-                  - 10 * st.lognorm(s=sig, scale=np.exp(mu)).rvs(N, random_state=rng) / fact)
-    keep = (Fd > 0) & (Fd < 50)
-    Fd = Fd[keep]
-    fs, _, fsc = st.lognorm.fit(Fd, floc=0)
-    return {"n_voxels": int(len(r)), "rho_median": float(r.median()), "ecw11": float(ecw11),
-            "F_app": float(ecw11 / p50c), "F_int": float(ecw11 / (p50c - 10 * 0.025 / fact)),
-            "ECs_mu_ln": float(mu), "ECs_sigma_ln": float(sig), "keep": float(keep.mean()),
-            "F_median": float(np.median(Fd)), "F_p5": float(np.percentile(Fd, 5)),
-            "F_p95": float(np.percentile(Fd, 95)), "F_mu_ln": float(np.log(fsc)), "F_sigma_ln": float(fs)}
+# computed in src/4-analyze/side_avenue_distributions.py (also the input of the v5 tables)
+sys.path.insert(0, str(ROOT / "src/4-analyze"))
+import side_avenue_distributions as sad  # noqa: E402
 
 
 def data_changes():
@@ -327,14 +270,7 @@ def run_insitu():
 
 
 def side_avenues(recompute=False):
-    fn = REP / "side_avenues.json"
-    if fn.exists() and not recompute:
-        return json.loads(fn.read_text())
-    rng = np.random.default_rng(20261127)
-    out = side_shells_gravel(rng)
-    out["boom"] = side_boom_clay(rng)
-    fn.write_text(json.dumps(out, indent=2))
-    return out
+    return sad.load(recompute, REP / "side_avenues.json")
 
 
 # ---------------------------------------------------------------------------------------------
