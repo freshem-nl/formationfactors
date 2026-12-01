@@ -108,6 +108,39 @@ class MergedLithoclasses(unittest.TestCase):
         lt = ev["litho_tests"]
         self.assertEqual(len(lt["rows_dunn_ff"]), len(ev["rows"]))
 
+    def test_regroup_after_merge_follows_tests(self):
+        p = lab.presets().get("v5g")
+        if p is None:
+            self.skipTest("preset missing")
+        o = p["options"]
+        g = {k: v for k, v in p["grouping"].items() if k not in ("zm", "zg")}
+        g["zm+zg"] = {"unit": [["NASC"]], "facies": [["marien", "eolisch"]]}  # copied groups, to be replaced
+        r = lab.regroup(g, o, ["zm+zg"], "litho")["grouping"]
+        s = lab.samples(o)
+        u = lab.used(s)
+        expect = lab.suggest_facies(u[u["litho"].isin(["zm", "zg"])], o["alpha"], o["min_n"])
+        self.assertEqual(r["zm+zg"]["facies"], expect)
+        for k in ("v", "k", "kz", "zf"):  # untouched rows keep their groups
+            self.assertEqual(r[k], p["grouping"][k])
+        # same units as the full suggestion would give for this row, given these facies groups
+        cand = {}
+        for k, m, gg in lab.rows(r):
+            cand.update(lab.unit_candidates(s, u, k, m, gg["facies"], o["min_n"]))
+        self.assertEqual(sorted(map(tuple, r["zm+zg"]["unit"])),
+                         sorted(map(tuple, lab.select_units(cand, o["alpha"]).get("zm+zg", []))))
+
+    def test_regroup_after_facies_change_keeps_facies(self):
+        p = lab.presets().get("v5g")
+        if p is None:
+            self.skipTest("preset missing")
+        g = {k: {"unit": [list(x) for x in v["unit"]], "facies": [list(x) for x in v["facies"]]}
+             for k, v in p["grouping"].items()}
+        g["kz"]["facies"] = [["marien", "fluviatiel", "glaciaal", "eolisch"]]
+        r = lab.regroup(g, p["options"], ["kz"], "facies")
+        self.assertEqual(r["grouping"]["kz"]["facies"], g["kz"]["facies"])
+        self.assertTrue(any(n.startswith("kz: unit groups") for n in r["notes"]))
+        self.assertEqual(r["grouping"]["zm"], g["zm"])
+
     def test_dunn_matches_scikit_posthocs(self):
         try:
             import scikit_posthocs as skp

@@ -40,8 +40,14 @@ and side avenues come from.
 - **Lithoclasses:** drag a lithoclass chip (row header) onto another lithoclass to merge the two, and ⇹ splits them
   again. A merged row ("zm+zg") pools the samples of its lithoclasses at every level, so the unit, facies and
   lithoclass statistics are pooled, and all look-up rows of these lithoclasses get them. Gravel and shells take the
-  ECs of the row that holds zg, and anthropogenic the statistics of the row that holds zm. Merging keeps the facies
-  groups of the larger lithoclass and the unit groups of both. The matrix above the board gives Kruskal-Wallis and
+  ECs of the row that holds zg, and anthropogenic the statistics of the row that holds zm.
+- **Regrouping after a change** ("regroup from the tests after a merge or split", on by default; `lab.regroup`):
+  after merging or splitting lithoclasses, the facies groups of the changed rows follow from Dunn on their new
+  (pooled) samples, and their unit groups from Mann-Whitney against those facies groups. After you merge, split or
+  move facies groups yourself, your facies groups stay and the unit groups of that lithoclass are re-tested. Unit
+  candidates are FDR-adjusted over all rows, as in the suggestion. Other rows keep their groups, and a note above the
+  board lists what changed. With the option off, the groups are copied instead (the larger lithoclass's facies
+  groups and the unit groups of both). Unit groups you edit by hand are never regrouped. The matrix above the board gives Kruskal-Wallis and
   Dunn (FDR, as scikit-posthocs in the statistics scripts) between the single lithoclasses, for ln F (top) and
   ln ECs (bottom); click a cell to merge. When rows are merged, a second matrix tests the current rows. Example,
   v5g samples: zm–zg differ in ECs (p < 0.001) but not in F (p 0.33); zf–zm differ in neither (F 0.99, ECs 0.40).

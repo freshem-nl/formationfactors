@@ -128,3 +128,6 @@ table.units th { text-align: left; color: var(--ink2); font-weight: 600; padding
 table.units td { padding: 2px 5px; border-bottom: 1px solid var(--rule); vertical-align: top; }
 table.units tr[data-unit] { cursor: pointer; }
 table.units tr[data-unit]:hover td { background: #f1f0ec; }
+
+.regroup-opt { font-size: 12px; margin-bottom: 4px; }
+.notes { display: none; background: #eef4fc; border: 1px solid #c9dcf3; border-radius: 6px; padding: 4px 8px; font-size: 11.5px; color: var(--ink2); margin-bottom: 8px; }

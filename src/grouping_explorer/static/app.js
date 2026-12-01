@@ -61,7 +61,7 @@ function undo() {
   const h = S.history.pop();
   if (!h) return;
   S.grouping = h.grouping; S.options = h.options;
-  renderOptions(); save(); schedule();
+  showNotes([]); renderOptions(); save(); schedule();
 }
 
 let timer = null;
@@ -274,6 +274,27 @@ function unionUnits(base, extra) {
   return base.concat(extra.filter((grp) => grp.every((u) => !used.has(u))).map((x) => x.slice()));
 }
 
+// After a lithoclass merge / split (level "litho") or a facies-group change (level "facies"), the groups below it
+// follow from the tests on the new samples (server: lab.regroup) instead of being copied - unless switched off.
+async function adapt(g, changed, level) {
+  if (!$("auto-regroup").checked) { showNotes([]); commit(g); return; }
+  showNotes(["regrouping from the tests…"]);
+  try {
+    const r = await api("/api/regroup", { grouping: g, options: S.options, changed, level });
+    showNotes(r.notes);
+    commit(r.grouping);
+  } catch (e) {
+    showNotes([`regrouping failed (${e.message}); groups copied instead`]);
+    commit(g);
+  }
+}
+
+function showNotes(notes) {
+  const el = $("regroup-notes");
+  el.innerHTML = notes.map((n) => `<div>${esc(n)}</div>`).join("");
+  el.style.display = notes.length ? "block" : "none";
+}
+
 function mergeRows(ra, rb) {
   if (ra === rb) return;
   const g = clone(S.grouping);
@@ -284,7 +305,7 @@ function mergeRows(ra, rb) {
   const key = sortRow([...rowLithos(ra), ...rowLithos(rb)]);
   g[key] = { unit: unionUnits(base.unit || [], other.unit || []), facies: clone(base.facies || []) };
   S.litho = key; S.sel = null;
-  commit(g);
+  adapt(g, [key], "litho");
 }
 
 function moveLitho(d, target, toRow) {
@@ -298,19 +319,19 @@ function moveLitho(d, target, toRow) {
   const remaining = rowLithos(from).filter((x) => x !== d.name);
   if (!remaining.length) return;
   delete g[from];
-  g[sortRow(remaining)] = src;
+  const rest = sortRow(remaining);
+  g[rest] = src;
+  let key = d.name;
   if (target === "litho-own") {
-    g[d.name] = clone(src);  // the separated lithoclass keeps a copy of the groups
-    S.litho = d.name;
+    g[d.name] = clone(src);  // copy, used when automatic regrouping is off
   } else {
     const dst = g[toRow] || { unit: [], facies: [] };
     delete g[toRow];
-    const key = sortRow([...rowLithos(toRow), d.name]);
+    key = sortRow([...rowLithos(toRow), d.name]);
     g[key] = { unit: unionUnits(dst.unit || [], src.unit || []), facies: dst.facies || [] };
-    S.litho = key;
   }
-  S.sel = null;
-  commit(g);
+  S.litho = key; S.sel = null;
+  adapt(g, [rest, key], "litho");
 }
 
 function splitRow(row) {
@@ -319,7 +340,7 @@ function splitRow(row) {
   delete g[row];
   for (const l of rowLithos(row)) g[l] = clone(src);
   S.litho = rowLithos(row)[0]; S.sel = null;
-  commit(g);
+  adapt(g, rowLithos(row), "litho");
 }
 
 function bindBoard() {
@@ -338,7 +359,7 @@ function bindBoard() {
       const kind = box.dataset.drop === "unit-box" ? "unit" : "facies";
       if (act === "split") g[l][kind].splice(i, 1, ...g[l][kind][i].map((m) => [m]));
       if (act === "remove") g[l][kind].splice(i, 1);
-      commit(g);
+      if (kind === "facies") adapt(g, [l], "facies"); else { showNotes([]); commit(g); }
       return;
     }
     if (!uchip) S.unitInfo = null;
@@ -387,7 +408,7 @@ function move(d, target, idx) {
   if (tgt) tgt.push(d.name);
   else if (target === `${kind}-new`) L[kind].push([d.name]);
   L[kind] = L[kind].filter((a) => a.length).map((a) => sortMembers(kind, a));
-  commit(g);
+  if (kind === "facies") adapt(g, [d.litho], "facies"); else { showNotes([]); commit(g); }
 }
 
 // ------------------------------------------------------------------ scatter
@@ -706,10 +727,10 @@ function download(name, text, type) {
 
 function bindHeader() {
   $("preset").onchange = (e) => { S.preset = e.target.value; };
-  $("btn-reset").onclick = () => { const p = S.init.presets[$("preset").value]; commit(clone(p.grouping), clone(p.options)); renderOptions(); };
+  $("btn-reset").onclick = () => { const p = S.init.presets[$("preset").value]; showNotes([]); commit(clone(p.grouping), clone(p.options)); renderOptions(); };
   $("btn-suggest").onclick = async () => {
     $("btn-suggest").disabled = true;
-    try { const r = await api("/api/suggest", { options: S.options, merge_lithos: $("suggest-litho").checked }); S.sel = null; commit(r.grouping); } catch (e) { alert(e.message); }
+    try { const r = await api("/api/suggest", { options: S.options, merge_lithos: $("suggest-litho").checked }); S.sel = null; showNotes([]); commit(r.grouping); } catch (e) { alert(e.message); }
     $("btn-suggest").disabled = false;
   };
   $("btn-undo").onclick = undo;
@@ -842,20 +863,30 @@ async function main() {
   const qp = new URLSearchParams(location.search);
   if (qp.get("preset") && names.includes(qp.get("preset"))) loadPreset(qp.get("preset"));
   if (qp.get("ref") && names.includes(qp.get("ref"))) S.ref = qp.get("ref");
-  // ?merge=zm+zg,zf+zm: merge lithoclasses on top of the starting grouping (facies groups of the first one)
+  // ?merge=zm+zg,zf+zm: merge lithoclasses on top of the starting grouping (then regrouped from the tests)
+  const mergedKeys = [];
   for (const spec of (qp.get("merge") || "").split(",").filter(Boolean)) {
     const want = spec.split(/[ +]/).filter((x) => S.init.lithos.includes(x));
     const keys = Object.keys(S.grouping).filter((k) => k.split("+").some((x) => want.includes(x)));
     if (keys.length < 2) continue;
     const parts = keys.map((k) => S.grouping[k] || { unit: [], facies: [] });
     keys.forEach((k) => delete S.grouping[k]);
-    S.grouping[sortRow(keys.flatMap((k) => k.split("+")))] = {
+    mergedKeys.push(sortRow(keys.flatMap((k) => k.split("+"))));
+    S.grouping[mergedKeys[mergedKeys.length - 1]] = {
       unit: parts.slice(1).reduce((acc, p) => unionUnits(acc, p.unit || []), clone(parts[0].unit || [])),
       facies: clone(parts[0].facies || []) };
   }
   if (qp.get("litho") && S.init.lithos.includes(qp.get("litho"))) S.litho = Object.keys(S.grouping).find((k) => k.split("+").includes(qp.get("litho"))) || qp.get("litho");
   $("preset").value = S.preset; $("ref").value = S.ref;
+  let notes = [];
+  if (mergedKeys.length) {
+    try {
+      const r = await api("/api/regroup", { grouping: S.grouping, options: S.options, changed: mergedKeys, level: "litho" });
+      S.grouping = r.grouping; notes = r.notes;
+    } catch (e) { notes = [`regrouping failed (${e.message}); groups copied instead`]; }
+  }
   renderOptions(); bindOptions(); bindBoard(); bindPlot(); bindSection(); bindHeader(); bindStratTips();
+  showNotes(notes);
   loadStrat();
   evaluate(); startRun();
 }

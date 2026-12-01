@@ -346,13 +346,68 @@ def suggest_lithos(u: pd.DataFrame, alpha: float) -> list[list[str]]:
     return groups
 
 
+def suggest_facies(ul: pd.DataFrame, alpha: float, min_n: int) -> list[list[str]]:
+    """Facies groups of one (merged) lithoclass from Dunn's test: start with every facies with n >= min_n, merge the
+    pair with the largest Dunn p (min over F and ECs, FDR within the lithoclass) while that p >= alpha. Facies with
+    n < min_n stay with the lithoclass; a single group that holds all facies is the lithoclass itself (no group)."""
+    cnt = ul["facies"].value_counts()
+    groups = [[f] for f in FACIES_ORDER if cnt.get(f, 0) >= min_n]
+    while len(groups) > 1:
+        vf = [np.log(ul.loc[ul["facies"].isin(g), "F"].to_numpy(float)) for g in groups]
+        ve = [np.log(ul.loc[ul["facies"].isin(g), "ECs"].to_numpy(float)) for g in groups]
+        ve = [v[np.isfinite(v)] for v in ve]
+        pf = dunn(vf)
+        pe = dunn(ve) if all(len(v) >= 2 for v in ve) else np.ones((len(groups),) * 2)
+        iu = np.triu_indices(len(groups), 1)
+        pfa = _fdr({i: pf[a, b] for i, (a, b) in enumerate(zip(*iu))})
+        pea = _fdr({i: pe[a, b] for i, (a, b) in enumerate(zip(*iu))})
+        pm = np.array([min(pfa[i], pea[i]) for i in range(len(iu[0]))])
+        best = int(np.nanargmax(pm))
+        if not pm[best] >= alpha:
+            break
+        a, b = iu[0][best], iu[1][best]
+        groups = [g for i, g in enumerate(groups) if i not in (a, b)] + [sorted(groups[a] + groups[b],
+                                                                                key=FACIES_ORDER.index)]
+    if len(groups) == 1 and set(groups[0]) >= set(ul["facies"].unique()):
+        groups = []
+    return sorted(groups, key=lambda g: FACIES_ORDER.index(g[0]))
+
+
+def unit_candidates(s: pd.DataFrame, u: pd.DataFrame, row: str, lithos: list[str], facies_groups, min_n: int) -> dict:
+    """Mann-Whitney p (F, ECs) of every unit with n >= min_n in the row against the rest of the facies group it
+    would otherwise get (or of the facies that fall back to the lithoclass): {(row, unit): (p_F, p_ECs)}."""
+    ul = u[u["litho"].isin(lithos)]
+    us = s[~s["excluded"] & s["strat_ok"] & s["litho"].isin(lithos)]
+    rest_l = [f for f in FACIES_ORDER if not any(f in fg for fg in facies_groups)]
+    cand = {}
+    for strat, n in us["strat"].value_counts().items():
+        fac = FACIES_OF.get(strat)
+        if n < min_n or fac is None:
+            continue
+        mem = us[us["strat"] == strat]
+        fb = next((fg for fg in facies_groups if fac in fg), rest_l)
+        rest = ul[ul["facies"].isin(fb) & ~ul["id"].isin(mem["id"])]
+        cand[(row, strat)] = (_mwu(np.log(mem["F"].to_numpy(float)), np.log(rest["F"].to_numpy(float))),
+                              _mwu(np.log(mem["ECs"].to_numpy(float)), np.log(rest["ECs"].to_numpy(float))))
+    return cand
+
+
+def select_units(cand: dict, alpha: float) -> dict:
+    """{row: [[unit], ...]}: candidates that differ in F or ECs (FDR over all candidates, p < alpha)."""
+    af = _fdr({k: v[0] for k, v in cand.items()})
+    ae = _fdr({k: v[1] for k, v in cand.items()})
+    out = {}
+    for (row, strat) in cand:
+        if min(af[(row, strat)], ae[(row, strat)]) < alpha:
+            out.setdefault(row, []).append([strat])
+    return out
+
+
 def suggest(options: dict | None = None, merge_lithos: bool = True) -> dict:
     """Test-based grouping for the current samples (a starting point, not a decision):
 
     lithos   (merge_lithos) neighbouring lithoclasses that do not differ are merged, see suggest_lithos.
-    facies   start with every facies with n >= min_n in the (merged) lithoclass; merge the pair with the largest
-             Dunn p (min over F and ECs, FDR within the lithoclass) while that p >= alpha; facies with n < min_n
-             stay with the lithoclass.
+    facies   per (merged) lithoclass, see suggest_facies.
     units    a unit with n >= min_n in the lithoclass becomes a unit group when it differs from the rest of the
              facies group it would otherwise get (Mann-Whitney, F or ECs, FDR over all candidate units, p < alpha)."""
     o = {**DEFAULT_OPTIONS, **(options or {})}
@@ -364,47 +419,50 @@ def suggest(options: dict | None = None, merge_lithos: bool = True) -> dict:
     out, cand = {}, {}
     for lithos in litho_groups:
         row = "+".join(lithos)
-        ul = u[u["litho"].isin(lithos)]
-        cnt = ul["facies"].value_counts()
-        groups = [[f] for f in FACIES_ORDER if cnt.get(f, 0) >= min_n]
-        while len(groups) > 1:
-            vf = [np.log(ul.loc[ul["facies"].isin(g), "F"].to_numpy(float)) for g in groups]
-            ve = [np.log(ul.loc[ul["facies"].isin(g), "ECs"].to_numpy(float)) for g in groups]
-            ve = [v[np.isfinite(v)] for v in ve]
-            pf = dunn(vf)
-            pe = dunn(ve) if all(len(v) >= 2 for v in ve) else np.ones((len(groups),) * 2)
-            k = len(groups)
-            iu = np.triu_indices(k, 1)
-            pfa = _fdr({i: pf[a, b] for i, (a, b) in enumerate(zip(*iu))})
-            pea = _fdr({i: pe[a, b] for i, (a, b) in enumerate(zip(*iu))})
-            pm = np.array([min(pfa[i], pea[i]) for i in range(len(iu[0]))])
-            best = int(np.nanargmax(pm))
-            if not pm[best] >= alpha:
-                break
-            a, b = iu[0][best], iu[1][best]
-            groups = [g for i, g in enumerate(groups) if i not in (a, b)] + [sorted(groups[a] + groups[b],
-                                                                                    key=FACIES_ORDER.index)]
-        # one group alone is the lithoclass itself unless other facies remain
-        if len(groups) == 1 and set(groups[0]) >= set(ul["facies"].unique()):
-            groups = []
-        out[row] = {"unit": [], "facies": sorted(groups, key=lambda g: FACIES_ORDER.index(g[0]))}
-        us = s[~s["excluded"] & s["strat_ok"] & s["litho"].isin(lithos)]
-        for strat, n in us["strat"].value_counts().items():
-            fac = FACIES_OF.get(strat)
-            if n < min_n or fac is None:
-                continue
-            mem = us[us["strat"] == strat]
-            fb = next((fg for fg in groups if fac in fg),
-                      [f for f in FACIES_ORDER if not any(f in fg for fg in groups)])
-            rest = ul[ul["facies"].isin(fb) & ~ul["id"].isin(mem["id"])]
-            cand[(row, strat)] = (_mwu(np.log(mem["F"].to_numpy(float)), np.log(rest["F"].to_numpy(float))),
-                                  _mwu(np.log(mem["ECs"].to_numpy(float)), np.log(rest["ECs"].to_numpy(float))))
-    af = _fdr({k: v[0] for k, v in cand.items()})
-    ae = _fdr({k: v[1] for k, v in cand.items()})
-    for (row, strat) in cand:
-        if min(af[(row, strat)], ae[(row, strat)]) < alpha:
-            out[row]["unit"].append([strat])
+        fg = suggest_facies(u[u["litho"].isin(lithos)], alpha, min_n)
+        out[row] = {"unit": [], "facies": fg}
+        cand.update(unit_candidates(s, u, row, lithos, fg, min_n))
+    for row, units in select_units(cand, alpha).items():
+        out[row]["unit"] = units
     return out
+
+
+def regroup(grouping: dict, options: dict | None, changed: list[str], level: str) -> dict:
+    """Re-derive the levels below a change from the tests, for the rows in `changed` only:
+
+    level "litho"   the rows were merged or split: facies groups (suggest_facies) and unit groups of these rows
+                    follow from the tests on their (pooled) samples
+    level "facies"  the facies groups of these rows were changed by hand: their unit groups are re-tested against
+                    the new facies groups
+
+    Unit candidates are FDR-adjusted over all rows (as in suggest), so a row's units do not depend on which rows
+    were changed. Other rows keep their groups. Returns {"grouping", "notes"}."""
+    if level not in ("litho", "facies"):
+        raise ValueError(f"level must be litho or facies, not {level!r}")
+    o = {**DEFAULT_OPTIONS, **(options or {})}
+    s = samples(o)
+    u = used(s)
+    alpha, min_n = float(o["alpha"]), int(o["min_n"])
+    rr = rows(grouping)
+    changed = {k for k, m, _ in rr if k in set(changed) or "+".join(m) in set(changed)}
+    out = {k: {"unit": [list(x) for x in g.get("unit", [])], "facies": [list(x) for x in g.get("facies", [])]}
+           for k, _, g in rr}
+    notes = []
+    cand = {}
+    for k, lithos, _ in rr:
+        if k in changed and level == "litho":
+            out[k]["facies"] = suggest_facies(u[u["litho"].isin(lithos)], alpha, min_n)
+            fg = " | ".join("+".join(f) for f in out[k]["facies"]) or "none (all facies with the lithoclass)"
+            notes.append(f"{k}: facies groups from Dunn: {fg}")
+        cand.update(unit_candidates(s, u, k, lithos, out[k]["facies"], min_n))
+    sel = select_units(cand, alpha)
+    for k in changed:
+        before = sorted("+".join(x) for x in out[k]["unit"])
+        out[k]["unit"] = sel.get(k, [])
+        after = sorted(x[0] for x in out[k]["unit"])
+        notes.append(f"{k}: unit groups from Mann-Whitney: {', '.join(after) or 'none'}"
+                     + ("" if before == after else f" (were {', '.join(before) or 'none'})"))
+    return {"grouping": out, "notes": notes}
 
 
 # ---------------------------------------------------------------------

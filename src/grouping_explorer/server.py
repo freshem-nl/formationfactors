@@ -8,6 +8,7 @@ API (JSON):
     GET  /api/init                         presets, option labels, lithoclasses, facies, status
     POST /api/evaluate  {grouping, options}  samples, group statistics and tests (synchronous, < 1 s)
     POST /api/suggest   {options, merge_lithos}  test-based grouping for the current samples
+    POST /api/regroup   {grouping, options, changed, level}  re-derive the groups below a change from the tests
     POST /api/run       {grouping, options, boom}  starts (or reuses) a flight-line evaluation -> {id}
     GET  /api/result?id=&ref=              progress and summary against a reference run
     GET  /api/section?id=&ref=&area=&line= one line: layers with Cl classes of the run and of the reference
@@ -396,6 +397,9 @@ class Handler(BaseHTTPRequestHandler):
             body = self._body()
             if u.path == "/api/evaluate":
                 return self._json(evaluate_payload(body))
+            if u.path == "/api/regroup":
+                return self._json(lab.regroup(body["grouping"], body.get("options"), body.get("changed", []),
+                                              body.get("level", "litho")))
             if u.path == "/api/suggest":
                 return self._json({"grouping": lab.suggest(body.get("options"), merge_lithos=body.get("merge_lithos", True))})
             if u.path == "/api/run":
