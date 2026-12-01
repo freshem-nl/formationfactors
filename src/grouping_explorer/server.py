@@ -11,6 +11,7 @@ API (JSON):
     POST /api/run       {grouping, options, boom}  starts (or reuses) a flight-line evaluation -> {id}
     GET  /api/result?id=&ref=              progress and summary against a reference run
     GET  /api/section?id=&ref=&area=&line= one line: layers with Cl classes of the run and of the reference
+    GET  /api/strat                        DINOloket nomenclator records of the lab stratigraphy codes
     POST /api/lut       {grouping, options, boom, model}  look-up table CSV (model geotop | regis | all)
 """
 from __future__ import annotations
@@ -37,6 +38,7 @@ import engine as en  # noqa: E402
 import frames as fr  # noqa: E402
 import lab  # noqa: E402
 import lut  # noqa: E402
+import nomenclator as nm  # noqa: E402
 
 STATIC = HERE / "static"
 STAGES = (50, 200)  # realisations: quick first pass, then the full set
@@ -176,6 +178,38 @@ class Engine:
 
 
 ENGINE: Engine | None = None
+NOM = {"data": None, "status": "not loaded", "error": None}
+
+
+def load_nomenclator(fetch: bool):
+    """Cached DINOloket records; fetched once in the background when the cache is missing (and fetch)."""
+    NOM["data"] = nm.load()
+    if NOM["data"] is not None:
+        NOM["status"] = "ok"
+        return
+    if not fetch:
+        NOM["status"] = "missing (run python src/grouping_explorer/nomenclator.py)"
+        return
+
+    def run():
+        NOM["status"] = "fetching from DINOloket"
+        try:
+            NOM["data"] = nm.refresh()
+            NOM["status"] = "ok"
+        except Exception as e:  # noqa: BLE001
+            NOM["status"], NOM["error"] = "failed", f"{type(e).__name__}: {e}"
+            traceback.print_exc()
+    threading.Thread(target=run, daemon=True).start()
+
+
+def strat_payload():
+    nom = NOM["data"]
+    out = {"status": NOM["status"], "error": NOM["error"]}
+    if nom:
+        codes = lab.load_lab()["strat"].dropna().unique()
+        out.update(retrieved=nom["retrieved"], source=nom["source"], units=nm.for_lab(nom, codes))
+    return out
+
 
 
 # ---------------------------------------------------------------------
@@ -325,6 +359,8 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if u.path == "/api/init":
                 return self._json(init_payload())
+            if u.path == "/api/strat":
+                return self._json(strat_payload())
             if u.path == "/api/status":
                 return self._json(status())
             if u.path == "/api/result":
@@ -389,6 +425,7 @@ def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--port", type=int, default=8050)
     p.add_argument("--no-browser", action="store_true")
+    p.add_argument("--no-fetch", action="store_true", help="do not fetch the DINOloket nomenclator when it is missing")
     a = p.parse_args()
     missing = [f"{ab}_{k}" for ab in fr.AREAS.values() for k in ("lines", "val")
                if not (fr.FRAME_DIR / f"{ab}_{k}_nmc{fr.N_MC}.npz").exists()]
@@ -399,6 +436,7 @@ def main():
     except OSError as e:
         sys.exit(f"cannot listen on port {a.port} ({e}); try another one with --port")
     ENGINE = Engine()
+    load_nomenclator(fetch=not a.no_fetch)
     url = f"http://127.0.0.1:{a.port}"
     print(f"grouping explorer on {url} (Ctrl+C to stop)", flush=True)
     if not a.no_browser:

@@ -327,6 +327,8 @@ function bindBoard() {
   board.addEventListener("click", (e) => {
     const act = e.target.dataset.act;
     if (act === "split-row") { splitRow(e.target.dataset.litho); return; }
+    const uchip = e.target.closest(".chip[data-kind=unit]");
+    if (uchip) { S.unitInfo = uchip.dataset.name; if (!e.target.closest(".box")) { renderStratInfo(); return; } }
     const box = e.target.closest(".box");
     if (!box) return;
     const l = box.dataset.litho, i = +box.dataset.idx;
@@ -339,6 +341,7 @@ function bindBoard() {
       commit(g);
       return;
     }
+    if (!uchip) S.unitInfo = null;
     S.sel = box.dataset.gid; S.litho = l;
     renderBoard(); renderPlot(); renderTable();
   });
@@ -502,7 +505,8 @@ function bindPlot() {
     const p = e.target.closest(".pt");
     if (!p) { tip.style.display = "none"; return; }
     const x = S.sampleById[p.dataset.id];
-    tip.innerHTML = `<b>${x.borehole} ${x.sample}</b> ${x.place || ""}<br>${x.strat} · ${x.litho} · ${x.facies}<br>` +
+    const sr = stratRec(x.strat);
+    tip.innerHTML = `<b>${x.borehole} ${x.sample}</b> ${x.place || ""}<br>${x.strat}${sr ? " – " + esc(sr.name) : ""} · ${x.litho} · ${x.facies}<br>` +
       `${x.type}${x.sip5 ? " · SIP5" : ""}${x.floor ? " · ECs at floor" : ""} · ${fmt(x.depth, 1)} m<br>` +
       `F ${fmt(x.F)} · ECs ${x.ECs ? fmt(x.ECs, 4) + " S/m" : "n/a"}${x.excluded ? "<br><i>left out (click to restore)</i>" : "<br><i>click to leave out</i>"}`;
     tip.style.display = "block";
@@ -529,9 +533,10 @@ function renderTable() {
     h += `<tr data-gid="${g.id}" class="${g.id === S.sel ? "sel" : ""}"><td>${g.level === "litho" ? "lithoclass (all)" : groupLabel(g)}</td><td>${g.n}</td><td>${g.n_ecs}</td>
       <td>${fmt(exp(g.mean_log_ff))}</td><td>${fmt(g.std_log_ff)}</td><td>${fmt(exp(g.mean_log_surfcond), 4)}</td><td>${fmt(g.std_log_surfcond)}</td><td>${p(pf)}</td><td>${p(pe)}</td></tr>`;
   }
+  renderStratInfo();
   $("group-table").innerHTML = h + `</table><p class="muted small">F and ECs: exp of the mean of ln (the median of the lognormal). p: Mann-Whitney against the rest (FDR); lithoclass row: Kruskal-Wallis over its groups.</p>`;
   $("group-table").querySelectorAll("tr[data-gid]").forEach((tr) => {
-    tr.onclick = () => { S.sel = tr.dataset.gid; renderBoard(); renderPlot(); renderTable(); };
+    tr.onclick = () => { S.sel = tr.dataset.gid; S.unitInfo = null; renderBoard(); renderPlot(); renderTable(); };
   });
 }
 
@@ -730,6 +735,93 @@ function bindHeader() {
   };
 }
 
+
+// ------------------------------------------------------------------ stratigraphy (DINOloket nomenclator)
+
+const esc = (t) => String(t ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const cut = (t, n) => (t && t.length > n ? t.slice(0, n - 1).replace(/\s+\S*$/, "") + " …" : t || "");
+
+async function loadStrat() {
+  try { S.strat = await api("/api/strat"); } catch (e) { S.strat = { status: "error: " + e.message }; }
+  if (S.strat.status && S.strat.status.startsWith("fetching")) setTimeout(loadStrat, 5000);
+  renderStratInfo();
+}
+
+function stratRec(code) {
+  return S.strat && S.strat.units ? S.strat.units[code] : null;
+}
+
+function stratTip(code) {
+  const r = stratRec(code);
+  const fac = S.init.facies_of[code] || "–";
+  if (!r) return `<b>${esc(code)}</b><br>facies here: ${fac}<br><i>${esc((S.strat && S.strat.status) || "no nomenclator")}</i>`;
+  const par = r.parents && r.parents.length ? `<br>${esc(r.parents.map((p) => p.name).join(" › "))}` : "";
+  return `<b>${esc(r.name)}</b> (${esc(r.code)})${par}<br>${esc(cut(r.age, 90))}<br>` +
+    `<i>${esc(cut(r.environment, 160))}</i><br>facies here: ${fac} · click for details`;
+}
+
+function unitCard(code) {
+  const r = stratRec(code);
+  const fac = S.init.facies_of[code] || "–";
+  const smp = S.ev ? S.ev.samples.filter((s) => s.strat === code && !s.excluded) : [];
+  const byL = {};
+  smp.forEach((s) => { byL[s.litho] = (byL[s.litho] || 0) + 1; });
+  const nl = Object.entries(byL).sort((a, b) => S.init.lithos.indexOf(a[0]) - S.init.lithos.indexOf(b[0]))
+    .map(([l, n]) => `${l} ${n}`).join(" · ") || "none";
+  if (!r) return `<div class="ucard"><h4>${esc(code)}</h4><p class="muted">Not in the nomenclator cache.</p><p>facies here: ${fac} · samples: ${nl}</p></div>`;
+  const row = (lbl, k, open) => (r[k] ? `<tr><th>${lbl}</th><td>${esc(r[k])}</td></tr>` : "");
+  const par = r.parents && r.parents.length ? ` · ${esc(r.parents.map((p) => p.name).join(" › "))}` : "";
+  return `<div class="ucard"><h4><a href="${esc(r.url)}" target="_blank" rel="noopener">${esc(r.name)}</a> <span class="muted">${esc(r.code)}${r.exact ? "" : " (nearest unit)"}${par}</span></h4>
+    <p class="meta">facies in this app: <b>${fac}</b> · samples (current selection): ${nl}</p>
+    <table>${row("Age", "age")}${row("Environment", "environment")}${row("Lithology", "lithology")}${row("Thickness", "thickness")}
+      ${row("Extent", "extent")}${row("Status", "status")}</table>
+    <details><summary>boundaries, correlation, earlier names</summary><table>${row("Lower boundary", "lower_boundary")}${row("Upper boundary", "upper_boundary")}
+      ${row("Regional correlation", "regional_correlation")}${row("Earlier names", "previous_names")}${row("Name", "name_origin")}${row("Reviewed", "reviewed")}</table></details></div>`;
+}
+
+function renderStratInfo() {
+  const el = $("strat-info");
+  if (!el || !S.ev) return;
+  const st = S.strat || {};
+  const foot = st.units ? `<p class="muted small">Source: ${esc(st.source)} (retrieved ${esc((st.retrieved || "").slice(0, 10))}).</p>`
+    : `<p class="muted small">Nomenclator: ${esc(st.status || "loading")}${st.error ? " – " + esc(st.error) : ""}</p>`;
+  let h = "";
+  const g = S.groupById[S.sel];
+  if (S.unitInfo) {
+    h = `<div class="strat-head"><b>Stratigraphy</b> <span class="link" data-act="back">‹ back to the group</span></div>` + unitCard(S.unitInfo);
+  } else if (g && g.level === "unit") {
+    h = `<div class="strat-head"><b>Stratigraphy of ${esc(groupLabel(g))}</b></div>` + g.members.map(unitCard).join("");
+  } else if (g) {
+    const ids = new Set(g.level === "litho" ? g.ids_rest : g.ids);
+    const cnt = {};
+    S.ev.samples.filter((s) => ids.has(s.id)).forEach((s) => { cnt[s.strat] = (cnt[s.strat] || 0) + 1; });
+    const rows = Object.entries(cnt).sort((a, b) => b[1] - a[1]).map(([c, n]) => {
+      const r = stratRec(c);
+      return `<tr data-unit="${esc(c)}"><td><b>${esc(c)}</b></td><td>${n}</td><td>${esc(r ? r.name : "–")}</td>
+        <td>${esc(r ? cut(r.age, 48) : "")}</td><td>${esc(r ? cut(r.environment, 110) : "")}</td><td>${S.init.facies_of[c] || "–"}</td></tr>`;
+    }).join("");
+    h = `<div class="strat-head"><b>Units in ${esc(groupLabel(g))}</b> <span class="muted">click a unit for details</span></div>
+      <table class="units"><tr><th>unit</th><th>n</th><th>name</th><th>age</th><th>environment (DINOloket)</th><th>facies here</th></tr>${rows}</table>`;
+  }
+  el.innerHTML = h + foot;
+  el.querySelectorAll("tr[data-unit]").forEach((tr) => { tr.onclick = () => { S.unitInfo = tr.dataset.unit; renderStratInfo(); }; });
+  const back = el.querySelector("[data-act=back]");
+  if (back) back.onclick = () => { S.unitInfo = null; renderStratInfo(); };
+}
+
+function bindStratTips() {
+  const tip = $("tip");
+  $("board").addEventListener("mousemove", (e) => {
+    const c = e.target.closest(".chip[data-kind=unit]");
+    if (!c || S.drag) { if (tip.dataset.src === "chip") { tip.style.display = "none"; tip.dataset.src = ""; } return; }
+    tip.innerHTML = stratTip(c.dataset.name);
+    tip.dataset.src = "chip";
+    tip.style.display = "block"; tip.style.left = (e.clientX + 14) + "px"; tip.style.top = (e.clientY + 12) + "px";
+  });
+  $("board").addEventListener("mouseleave", () => { tip.style.display = "none"; });
+  $("board").addEventListener("dragstart", () => { tip.style.display = "none"; });
+}
+
 // ------------------------------------------------------------------ start
 
 async function main() {
@@ -763,7 +855,8 @@ async function main() {
   }
   if (qp.get("litho") && S.init.lithos.includes(qp.get("litho"))) S.litho = Object.keys(S.grouping).find((k) => k.split("+").includes(qp.get("litho"))) || qp.get("litho");
   $("preset").value = S.preset; $("ref").value = S.ref;
-  renderOptions(); bindOptions(); bindBoard(); bindPlot(); bindSection(); bindHeader();
+  renderOptions(); bindOptions(); bindBoard(); bindPlot(); bindSection(); bindHeader(); bindStratTips();
+  loadStrat();
   evaluate(); startRun();
 }
 main().catch((e) => { document.body.insertAdjacentHTML("afterbegin", `<p style="color:#b3261e;padding:10px">Could not start: ${e.message}</p>`); });

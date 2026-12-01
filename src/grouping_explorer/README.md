@@ -10,9 +10,11 @@ Run from the repository root:
 ```
 python src/grouping_explorer/frames.py        # once (about 3 min); repeat when the test set changes
 python src/grouping_explorer/server.py        # opens http://127.0.0.1:8050
+python src/grouping_explorer/nomenclator.py   # optional: (re)fetch the DINOloket nomenclator (about 2 min)
 ```
 
-`server.py --port 8051 --no-browser` picks another port and doesn't open a browser.
+`server.py --port 8051 --no-browser` picks another port and doesn't open a browser. When the nomenclator cache is
+missing, the server fetches it once in the background (`--no-fetch` prevents that).
 
 Requirements: numpy, pandas, scipy, numba and pyarrow, plus a sibling checkout of `chloride_uncertainties` (or set
 `CHLORIDE_UNCERTAINTIES_ROOT`). `frames.py` needs the test-set caches of `compare_cl_relations.py` and
@@ -52,6 +54,15 @@ and side avenues come from.
   and a dashed box with the mean ± 1σ of ln F and ln ECs, which is what the Monte Carlo draws from. "All groups"
   draws every group of the lithoclass, and "colour by lithoclass" shows which lithoclass each sample of a merged
   row comes from.
+- **Stratigraphy (DINOloket):** hover a unit chip for the unit's name, its formation, age and depositional
+  environment. Click a unit chip, or select a unit group, for the full nomenclator record: age, environment,
+  lithology, thickness, extent and status, with boundaries, regional correlation and earlier names collapsed, and a
+  link to the DINOloket page. A facies group or lithoclass lists the units of its samples with name, age and
+  environment, which helps to check the facies the app assigns (`lab.FACIES_CODES`). The scatter tooltips name the
+  unit too. The records come from the Stratigraphische Nomenclator (TNO-GDN, Boven-Noordzee Groep: 135
+  formations, members and beds). `nomenclator.py` is adapted from the hydrogeology explorer, extended to the members
+  and beds that the lab samples are labelled with. It caches the records in
+  `data/2-interim/grouping_explorer/dinoloket_nomenclator_NU.json`, and the app itself doesn't access the network.
 - **Flight lines:** after each change the app reruns the chain on the test set (3 areas × 16 lines, about 218,000
   HEM layers, plus 562 validation measurements). It shows the share of layers whose Cl class changes against
   the reference (q25, q50, q75), the class-change histogram, validation scores (measurements from 1980 on) and a
@@ -98,6 +109,7 @@ soundings per line.
 | `engine.py` | fast evaluation: F/ECs draws, mixing model, Cl quantiles (numba, with a numpy reference) |
 | `lab.py` | samples and options, group statistics, tests, suggestion, presets |
 | `lut.py` | look-up table from a grouping (mirrors `look_up_table_monte_carlo.py`, v5 without in-situ unit statistics) |
+| `nomenclator.py` | DINOloket nomenclator: fetch and cache formations, members and beds; lookup of lab codes |
 | `server.py` | HTTP server and JSON API, background runs |
 | `static/` | front end (plain HTML/JS/CSS, no build step) |
 | `test_grouping_explorer.py` | `python -m unittest discover -s src/grouping_explorer -p "test_*.py"` |

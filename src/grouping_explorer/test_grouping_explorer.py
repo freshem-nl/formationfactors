@@ -122,6 +122,41 @@ class MergedLithoclasses(unittest.TestCase):
         np.testing.assert_allclose(mine[iu], ref[iu], rtol=1e-8)
 
 
+class Nomenclator(unittest.TestCase):
+    NOM = {"units": {
+        "NUNA": {"code": "NUNA", "name": "Formatie van Naaldwijk", "parent": None},
+        "NUNAWO": {"code": "NUNAWO", "name": "Laagpakket van Wormer", "parent": "NUNA"},
+        "NUNAWOBE": {"code": "NUNAWOBE", "name": "Laag van Bergen", "parent": "NUNAWO"},
+    }}
+
+    def test_lookup_exact_prefix_and_parents(self):
+        import nomenclator as nm
+        self.assertEqual(nm.lookup(self.NOM, "NAWO")["code"], "NUNAWO")
+        self.assertTrue(nm.lookup(self.NOM, "NAWO")["exact"])
+        r = nm.lookup(self.NOM, "NAWOXX")  # unknown bed -> its member
+        self.assertEqual(r["code"], "NUNAWO")
+        self.assertFalse(r["exact"])
+        self.assertIsNone(nm.lookup(self.NOM, "PZ"))
+        m = nm.for_lab(self.NOM, ["NAWOBE", "PZ", None])
+        self.assertEqual([p["code"] for p in m["NAWOBE"]["parents"]], ["NUNAWO", "NUNA"])
+        self.assertNotIn("PZ", m)
+
+    def test_rank(self):
+        import nomenclator as nm
+        self.assertEqual(nm.rank_of("Laagpakket van Wormer"), "laagpakket")
+        self.assertEqual(nm.rank_of("Laag van Bergen"), "laag")
+        self.assertEqual(nm.rank_of("Formatie van Peize"), "formatie")
+
+    @unittest.skipUnless(lab.FN_LAB.exists(), "lab table missing")
+    def test_cache_covers_lab_codes(self):
+        import nomenclator as nm
+        nom = nm.load()
+        if nom is None:
+            self.skipTest("nomenclator cache missing (run nomenclator.py)")
+        codes = set(lab.load_lab()["strat"].dropna())
+        self.assertEqual(codes - set(nm.for_lab(nom, codes)), set())
+
+
 def frames_available():
     try:
         import frames as fr

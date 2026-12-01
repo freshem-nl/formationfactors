@@ -110,3 +110,21 @@ table.ltest td.inrow { outline: 2px solid var(--ink); outline-offset: -2px; }
 table.ltest td.click { cursor: pointer; }
 table.ltest td.click:hover { outline: 2px solid var(--accent); outline-offset: -2px; }
 .nlist { align-self: flex-end; }
+
+/* stratigraphy (DINOloket) */
+.strat { margin-top: 10px; border-top: 1px solid var(--rule); padding-top: 8px; font-size: 12px; }
+.strat-head { margin-bottom: 4px; }
+.strat .link { color: var(--accent); cursor: pointer; margin-left: 6px; }
+.ucard { border: 1px solid var(--rule); border-radius: 6px; padding: 6px 8px; margin-bottom: 6px; }
+.ucard h4 { margin: 0 0 2px; font-size: 13px; }
+.ucard h4 a { color: var(--ink); }
+.ucard .meta { margin: 0 0 4px; color: var(--ink2); font-size: 11.5px; }
+.ucard table { border-collapse: collapse; width: 100%; }
+.ucard th { text-align: left; vertical-align: top; color: var(--ink2); font-weight: 500; padding: 2px 8px 2px 0; white-space: nowrap; width: 1%; }
+.ucard td { padding: 2px 0; line-height: 1.35; }
+.ucard details summary { cursor: pointer; color: var(--ink2); font-size: 11.5px; margin-top: 3px; }
+table.units { border-collapse: collapse; width: 100%; font-size: 11.5px; }
+table.units th { text-align: left; color: var(--ink2); font-weight: 600; padding: 2px 5px; border-bottom: 1px solid var(--rule); }
+table.units td { padding: 2px 5px; border-bottom: 1px solid var(--rule); vertical-align: top; }
+table.units tr[data-unit] { cursor: pointer; }
+table.units tr[data-unit]:hover td { background: #f1f0ec; }
