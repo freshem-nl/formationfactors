@@ -131,3 +131,11 @@ table.units tr[data-unit]:hover td { background: #f1f0ec; }
 
 .regroup-opt { font-size: 12px; margin-bottom: 4px; }
 .notes { display: none; background: #eef4fc; border: 1px solid #c9dcf3; border-radius: 6px; padding: 4px 8px; font-size: 11.5px; color: var(--ink2); margin-bottom: 8px; }
+
+/* multi-selection */
+.lhead { cursor: pointer; }
+.lhead.sel { outline: 2px solid var(--ink); outline-offset: 1px; }
+.sel-legend { flex-basis: 100%; display: flex; flex-wrap: wrap; gap: 4px 12px; margin-bottom: 2px; }
+.sel-legend .sg { cursor: pointer; color: var(--ink); }
+.sel-legend .sg:hover { text-decoration: line-through; }
+#group-table .sw { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 4px; vertical-align: -1px; }

@@ -56,10 +56,15 @@ and side avenues come from.
   facies are merged the same way within each lithoclass, and units become a unit group when they differ from their
   facies group (Mann-Whitney, FDR). It is a starting point: v5g also contains expert decisions (NIHO/NIBA kept,
   zm-OO not split).
-- **Plot:** F against ECs (log axes) for the selected lithoclass. The selected group gets an outline (convex hull)
-  and a dashed box with the mean ± 1σ of ln F and ln ECs, which is what the Monte Carlo draws from. "All groups"
-  draws every group of the lithoclass, and "colour by lithoclass" shows which lithoclass each sample of a merged
-  row comes from.
+- **Plot:** F against ECs (log axes). A click on a box selects that group, and a click on a lithoclass name (row
+  header) selects the whole lithoclass. Ctrl- or Shift-click adds groups (also from other lithoclasses), or removes
+  them; this also works in the table under the plot. Clicking a group in the plot legend removes it. Each selected
+  group gets an outline (convex hull) and a dashed box with the mean ± 1σ of ln F and ln ECs, which is what the
+  Monte Carlo draws from. With several groups selected, each one has its own colour in fixed order (Okabe-Ito,
+  grey after the seventh), and the same colour marks its box on the board and its row in the table. "Points"
+  colours the samples by facies, lithoclass or selected group. "Auto" uses the group colour when several groups
+  are selected, and facies otherwise; facies always keep their marker shape. "All groups" also draws the other
+  groups of the lithoclasses shown, in grey. `?sel=zm|all,zg|all` in the URL starts with groups selected.
 - **Stratigraphy (DINOloket):** hover a unit chip for the unit's name, its formation, age and depositional
   environment. Click a unit chip, or select a unit group, for the full nomenclator record: age, environment,
   lithology, thickness, extent and status, with boundaries, regional correlation and earlier names collapsed, and a

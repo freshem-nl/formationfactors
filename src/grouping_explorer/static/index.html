@@ -44,7 +44,8 @@
       <h2>Groups</h2>
       <span class="muted">Drag chips between boxes to merge or split; drag a lithoclass chip onto another lithoclass to
         merge the two (all their samples pooled). Unit groups override facies groups, facies groups override the
-        lithoclass. Click a box to show its samples.</span>
+        lithoclass. Click a box to show its samples, Ctrl- or Shift-click to add more groups, and click a lithoclass
+        name for the whole lithoclass.</span>
     </div>
     <div class="regroup-opt"><label title="after merging or splitting lithoclasses, the facies and unit groups of the changed rows follow from Kruskal-Wallis / Dunn and Mann-Whitney on the new samples; after changing facies groups, the unit groups are re-tested. Off: the groups are copied."><input type="checkbox" id="auto-regroup" checked> regroup from the tests after a merge or split</label></div>
     <div id="regroup-notes" class="notes"></div>
@@ -59,7 +60,7 @@
         <label><input type="checkbox" id="show-hull" checked> outline</label>
         <label><input type="checkbox" id="show-ell" checked> ±1σ</label>
         <label><input type="checkbox" id="show-all"> all groups</label>
-        <label><input type="checkbox" id="by-litho"> colour by lithoclass</label>
+        <label>points <select id="point-colour"><option value="auto">auto</option><option value="facies">facies</option><option value="litho">lithoclass</option><option value="group">selected group</option></select></label>
       </span>
     </div>
     <div id="plot"></div>
