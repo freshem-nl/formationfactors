@@ -48,6 +48,9 @@ INSITU = os.environ.get("FRESHEM_LUT_INSITU", "1") == "1"  # "0": v5 without the
 INSITU_UNITS = None if INSITU else []  # None: every unit with enough in-situ samples
 LUT_NAME = LUT_VERSION + ("" if INSITU or LUT_VERSION != "v5" else "_noinsitu")
 WATER_CODE = 8000  # hem2chloride.WATER_CODE
+#   FRESHEM_ECS_FLOOR  "value" or "missing": ECs at the reporting floor in the in-situ unit statistics (as in the
+#                      statistics scripts, which make the other groups)
+ECS_FLOOR = os.environ.get("FRESHEM_ECS_FLOOR", "value")
 
 if SIP5 == True:
     print("SIP3 + SIP5 measurements")
@@ -263,6 +266,19 @@ special_stats = [
     ("kz", "BX+DRGI", ["BX", "DRGI"]) #DRGI niet voor DRUI denk ik 
 ]
 
+#   FRESHEM_GROUPING="tests": unit groups that differ significantly from the rest of their facies group (Kruskal-Wallis
+#   / Dunn and Mann-Whitney, alpha 0.1, FDR, n >= 5), on the disturbed + unpaired in-situ samples, ECs floor missing;
+#   NIHO and NIBA kept by expert judgement
+if os.environ.get("FRESHEM_GROUPING", "v4") == "tests":
+    special_stats = [
+        ("v", "NIHO", ["NIHO"]), ("v", "NIBA", ["NIBA"]),
+        ("k", "NAWA", ["NAWA"]), ("k", "NAWO", ["NAWO"]),
+        ("kz", "EC", ["EC"]), ("kz", "WA", ["WA"]), ("kz", "DRGI", ["DRGI"]), ("kz", "NAWO", ["NAWO"]),
+        ("zf", "NAWO", ["NAWO"]),
+        ("zm", "NASC", ["NASC"]), ("zm", "URVE", ["URVE"]), ("zm", "NAZA", ["NAZA"]),
+        ("zg", "PZ", ["PZ"]), ("zg", "URVE", ["URVE"]),
+    ]
+
 for litho, strat_group, strats in special_stats:
     # haal waarden uit stratlitho resultaten tabel
     strat_stats = results_strat_litho.loc[
@@ -336,7 +352,10 @@ def insitu_unit_stats(fn_lab, sip5, n_min=N_MIN_INSITU):
     rows = []
 
     def stats(g, litho_group, lithos, unit):
-        lf, le = np.log(g[ff].astype(float)), np.log(g[ecs].astype(float))
+        e = g[ecs].astype(float)
+        if ECS_FLOOR == "missing":
+            e = e[e > 1.01e-4]
+        lf, le = np.log(g[ff].astype(float)), np.log(e)
         return {"unit": unit, "group": f"{litho_group}-[{unit} in situ]", "lithos": lithos, "n": len(g),
                 "mean_log_ff": lf.mean(), "std_log_ff": lf.std(), "mean_log_surfcond": le.mean(),
                 "std_log_surfcond": le.std(), "depth_median": g["SampleTop_m"].median()}

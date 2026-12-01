@@ -45,6 +45,20 @@ fn_labresults_inc_grainsize = path_labresults / "20260126_tbl05_Measurementdata_
 alpha = 0.1
 
 SIP5 = os.environ.get("FRESHEM_SIP5", "1") == "1" # include (True) of exclude (False) SIP5
+#   FRESHEM_ECS_FLOOR  "value" (default, as v4): an ECs at the reporting floor (1e-4 S/m, a failed 3W fit) is used
+#                      as a value; "missing": the sample is kept for F but left out of the ECs statistics
+ECS_FLOOR = os.environ.get("FRESHEM_ECS_FLOOR", "value")
+ECS_FLOOR_VALUE = 1.01e-4
+#   FRESHEM_INSITU_SAMPLES  "none" (default, as v4): disturbed samples only; "unpaired": also the vertical in-situ
+#                           samples (FF_inSitu) without a disturbed twin, as ordinary samples in every group
+INSITU_SAMPLES = os.environ.get("FRESHEM_INSITU_SAMPLES", "none")
+#   FRESHEM_GROUPING  "v4" (default): the manual groups of v4; "tests": the groups that follow from the Kruskal-Wallis /
+#                     Dunn tests on the disturbed + unpaired in-situ samples with the ECs floor values missing
+#                     (alpha 0.1, FDR, n >= 5; v-NIHO and v-NIBA kept by expert judgement, zm-OO not split because its
+#                     high F belongs to the deep samples only)
+GROUPING = os.environ.get("FRESHEM_GROUPING", "v4")
+if GROUPING not in ("v4", "tests"):
+    raise ValueError(f"FRESHEM_GROUPING must be 'v4' or 'tests', not {GROUPING!r}")
 
 if SIP5 == True:
     path_results = Path(f"{OUT_ROOT}/SIP3_SIP5_combined/dunn_test_results_lithostrat")
@@ -64,6 +78,15 @@ df_all = pd.read_excel(fn_labresults,
     na_values=["", " ", "NULL", "NaN"] # otherwise the formation of Naaldwijk (NA) is set as NaN
 )
 df = df_all.loc[df_all["Type_name"]=="FF_Disturbed"].copy()
+if INSITU_SAMPLES == "unpaired":
+    # in-situ samples (Fi###) whose interval has no disturbed twin (Fd###) are new information, not repeats
+    _key = df_all["Boornummer"] + "_" + df_all["Sample_Nr"].str[2:]
+    _twins = set(_key[~df_all["Type_name"].str.contains("inSitu")])
+    _unpaired = df_all.loc[(df_all["Type_name"] == "FF_inSitu") & ~_key.isin(_twins)]
+    print(f"unpaired in-situ samples added: {len(_unpaired)}")
+    df = pd.concat([df, _unpaired])
+elif INSITU_SAMPLES != "none":
+    raise ValueError(f"FRESHEM_INSITU_SAMPLES must be 'none' or 'unpaired', not {INSITU_SAMPLES!r}")
 
 # short name for column names
 ff_col = "SIP3_FormationFactor_F_3W_unitless"
@@ -100,6 +123,15 @@ df = df.loc[df["Stratigrafie"]!='AAOM'].copy()
 # remove  MG and WG suffixes
 df[strat_col] = df[strat_col].str.replace("-(MG|WG)", "", regex=True)
 df[stratlitho_col] = df[stratlitho_col].str.replace("-(MG|WG)", "", regex=True)
+
+# ECs at the reporting floor: keep the sample for F, leave its ECs out (FRESHEM_ECS_FLOOR=missing)
+if ECS_FLOOR == "missing":
+    floor = df[surfcond_col] <= ECS_FLOOR_VALUE
+    print(f"ECs floor values treated as missing: {int(floor.sum())} samples")
+    df.loc[floor, surfcond_col] = np.nan
+    df.loc[floor, "log_surfcond"] = np.nan
+elif ECS_FLOOR != "value":
+    raise ValueError(f"FRESHEM_ECS_FLOOR must be 'value' or 'missing', not {ECS_FLOOR!r}")
 
 
 
@@ -159,7 +191,7 @@ def dunn_matrix_refined(df, val_col, group_col, p_adjust="fdr_bh"):
     """Perform Dunn post-hoc test and convert p-value matrix to long format sorted by p-value."""
     
     # perform Dunn post-hoc test
-    pval_matrix = sp.posthoc_dunn(df,val_col,group_col,p_adjust)
+    pval_matrix = sp.posthoc_dunn(df[[val_col, group_col]].dropna(), val_col, group_col, p_adjust)
 
     # give meaningful names to the group columns in the long format
     if group_col == litho_col:
@@ -298,8 +330,8 @@ def calc_stratlitho_medians(
 
             # calc median for this group of members
             mask = (df[litho_col] == litho) & (df[strat_col].isin(members))
-            sub = df.loc[mask, [ff_col, surfcond_col]].dropna()
-            sub_log = df.loc[mask, ["log_FF", "log_surfcond"]].dropna()
+            sub = df.loc[mask, [ff_col, surfcond_col]].dropna(how="all")
+            sub_log = df.loc[mask, ["log_FF", "log_surfcond"]].dropna(how="all")
 
             if sub.empty:
                 continue
@@ -338,8 +370,8 @@ def calc_stratlitho_medians(
         # 2) if there are strats left that were not manually merged, calculate individual medians for those
         for strat in remaining:
             mask = (df[litho_col] == litho) & (df[strat_col] == strat)
-            sub = df.loc[mask, [ff_col, surfcond_col]].dropna()
-            sub_log = df.loc[mask, ["log_FF", "log_surfcond"]].dropna()
+            sub = df.loc[mask, [ff_col, surfcond_col]].dropna(how="all")
+            sub_log = df.loc[mask, ["log_FF", "log_surfcond"]].dropna(how="all")
             if sub.empty:
                 continue
 
@@ -689,6 +721,8 @@ manual_groups = [
     {"lithoklasse": "zm", "strats": ["NAWA", "NAWO", "NAZA", "OO"], "group": "NAWA+NAWO+NAZA+OO"},
     {"lithoklasse": "zm", "strats": ["BX", "BXWI"], "group": "BX+BXWI"},
 ]
+if GROUPING == "tests":
+    manual_groups = []  # the unit groups of the tests are single units (special_stats in look_up_table_monte_carlo.py)
 
 # SIP3 + SIP5 # we gaan nu gewoon de oude indeling gebruiken.
 # manual_groups = [ 
