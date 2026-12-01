@@ -1,0 +1,633 @@
+"use strict";
+// FF / ECs grouping explorer (front end). All statistics come from the server (lab.py, lut.py, engine.py);
+// this file only holds the grouping being edited and draws it.
+
+const FACIES_COLOR = { marien: "#2e8b57", fluviatiel: "#87cefa", glaciaal: "#ff8c00", eolisch: "#d2b48c", organisch: "#804000" };
+const FACIES_TEXT = { marien: "#fff", fluviatiel: "#0b0b0b", glaciaal: "#0b0b0b", eolisch: "#0b0b0b", organisch: "#fff" };
+const FACIES_SHAPE = { marien: "circle", fluviatiel: "square", glaciaal: "triangle", eolisch: "diamond", organisch: "tri-down" };
+const CL_COL = ["#00007f", "#0000fa", "#0058fe", "#00c4ff", "#3cffba", "#93ff63", "#eaff0c", "#ff9f00", "#ff3b00", "#b60000"];
+const CL_NAMES = ["< 150", "150–300", "300–500", "500–1000", "1000–1500", "1500–3000", "3000–5000", "5000–10 000", "10 000–15 000", "> 15 000"];
+const DIFF_COL = ["#0b3d91", "#0b3d91", "#2a78d6", "#9cc1ec", "#e6e5e0", "#f5b597", "#eb6834", "#a1320a", "#a1320a"];
+const DIFF_LBL = ["≤ −3 classes", "−2", "−1 (fresher)", "same class", "+1 (saltier)", "+2", "≥ +3 classes"];
+const DIFF_LCOL = ["#0b3d91", "#2a78d6", "#9cc1ec", "#e6e5e0", "#f5b597", "#eb6834", "#a1320a"];
+const NODATA = "#d9d8d3";
+
+const S = {
+  init: null, grouping: null, options: null, boom: true, ref: "v5g", preset: "v5g",
+  ev: null, sel: null, history: [], runId: null, result: null, section: null, sectionKey: null,
+  litho: "kz", pollTimer: null, evalSeq: 0,
+};
+const $ = (id) => document.getElementById(id);
+const clone = (o) => JSON.parse(JSON.stringify(o));
+const fmt = (v, d = 2) => (v === null || v === undefined || Number.isNaN(v) ? "–" : Number(v).toFixed(d));
+const pct = (v, d = 0) => (v === null || v === undefined ? "–" : (100 * v).toFixed(d) + "%");
+const exp = (v) => (v === null || v === undefined ? null : Math.exp(v));
+
+async function api(path, body) {
+  const r = await fetch(path, body === undefined ? {} : {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  if (!r.ok) {
+    let msg = r.statusText;
+    try { msg = (await r.json()).error || msg; } catch (e) { /* not json */ }
+    throw new Error(msg);
+  }
+  return (r.headers.get("Content-Type") || "").includes("json") ? r.json() : r.text();
+}
+
+// ------------------------------------------------------------------ state changes
+
+function sortMembers(level, arr) {
+  if (level === "facies") return arr.sort((a, b) => S.init.facies.indexOf(a) - S.init.facies.indexOf(b));
+  return arr.sort();
+}
+
+function save() {
+  try { localStorage.setItem("ffecs-grouping", JSON.stringify({ grouping: S.grouping, options: S.options, boom: S.boom, ref: S.ref })); } catch (e) { /* ignore */ }
+}
+
+function commit(grouping, options) {
+  S.history.push({ grouping: clone(S.grouping), options: clone(S.options) });
+  if (S.history.length > 100) S.history.shift();
+  if (grouping) S.grouping = grouping;
+  if (options) S.options = options;
+  save();
+  schedule();
+}
+
+function undo() {
+  const h = S.history.pop();
+  if (!h) return;
+  S.grouping = h.grouping; S.options = h.options;
+  renderOptions(); save(); schedule();
+}
+
+let timer = null;
+function schedule() {
+  clearTimeout(timer);
+  timer = setTimeout(() => { evaluate(); startRun(); }, 200);
+}
+
+function loadPreset(name) {
+  const p = S.init.presets[name];
+  if (!p) return;
+  S.grouping = clone(p.grouping);
+  S.options = clone(p.options);
+  S.preset = name;
+}
+
+// ------------------------------------------------------------------ options panel
+
+function renderOptions() {
+  const o = S.options;
+  $("opt-types").innerHTML = Object.entries(S.init.types).map(([k, lbl]) =>
+    `<label title="${lbl}"><input type="checkbox" data-type="${k}" ${o.types.includes(k) ? "checked" : ""}> ${lbl}</label>`).join("");
+  $("opt-sip5").checked = !!o.sip5;
+  document.querySelectorAll("input[name=floor]").forEach((r) => { r.checked = r.value === o.ecs_floor; });
+  $("opt-minn").value = o.min_n;
+  $("opt-alpha").value = o.alpha;
+  $("opt-boom").checked = S.boom;
+  const nx = (o.excluded || []).length;
+  $("opt-summary").innerHTML = nx ? `${nx} sample${nx > 1 ? "s" : ""} left out by hand <button id="btn-clear-ex">restore</button>` : "";
+  const b = $("btn-clear-ex");
+  if (b) b.onclick = () => { const op = clone(S.options); op.excluded = []; commit(null, op); renderOptions(); };
+}
+
+function bindOptions() {
+  $("opt-types").addEventListener("change", (e) => {
+    const k = e.target.dataset.type; if (!k) return;
+    const op = clone(S.options);
+    op.types = e.target.checked ? [...new Set([...op.types, k])] : op.types.filter((t) => t !== k);
+    commit(null, op);
+  });
+  $("opt-sip5").onchange = (e) => { const op = clone(S.options); op.sip5 = e.target.checked; commit(null, op); };
+  document.querySelectorAll("input[name=floor]").forEach((r) => {
+    r.onchange = () => { const op = clone(S.options); op.ecs_floor = r.value; commit(null, op); };
+  });
+  $("opt-minn").onchange = (e) => { const op = clone(S.options); op.min_n = +e.target.value; commit(null, op); };
+  $("opt-alpha").onchange = (e) => { const op = clone(S.options); op.alpha = +e.target.value; commit(null, op); };
+  $("opt-boom").onchange = (e) => { S.boom = e.target.checked; save(); schedule(); };
+}
+
+// ------------------------------------------------------------------ evaluation
+
+async function evaluate() {
+  const seq = ++S.evalSeq;
+  try {
+    const ev = await api("/api/evaluate", { grouping: S.grouping, options: S.options });
+    if (seq !== S.evalSeq) return;
+    S.ev = ev;
+    S.groupById = Object.fromEntries(ev.groups.map((g) => [g.id, g]));
+    S.sampleById = Object.fromEntries(ev.samples.map((s) => [s.id, s]));
+    if (!S.sel || !S.groupById[S.sel]) {
+      const first = ev.groups.find((g) => g.litho === S.litho && g.level !== "litho");
+      S.sel = first ? first.id : `${S.litho}|litho`;
+    }
+    renderBoard(); renderPlot(); renderTable();
+  } catch (e) {
+    $("board").innerHTML = `<p class="warn">Evaluation failed: ${e.message}</p>`;
+  }
+}
+
+// ------------------------------------------------------------------ board
+
+function chip(name, kind, litho, extra = "", n = null, used = false) {
+  const fac = kind === "facies" ? name : S.init.facies_of[name];
+  const bg = FACIES_COLOR[fac] || "#bbb", fg = FACIES_TEXT[fac] || "#000";
+  const cn = n !== null ? `<span class="cn">${n}</span>` : "";
+  return `<span class="chip ${used ? "used" : ""}" draggable="true" data-kind="${kind}" data-name="${name}" data-litho="${litho}" ${extra}
+    style="background:${bg};color:${fg}" title="${kind === "unit" ? name + " (" + (fac || "facies?") + ")" : name}">${name}${cn}</span>`;
+}
+
+function pBadge(g) {
+  const a = S.options.alpha;
+  const one = (lbl, p) => (p === null || p === undefined ? "" :
+    `${lbl} <b class="${p < a ? "sig" : ""}">${p < 0.001 ? "<0.001" : p.toFixed(3)}</b>`);
+  const has = (v) => v !== null && v !== undefined;
+  if (g.level === "litho") {
+    if (!has(g.kw_ff) && !has(g.kw_ecs)) return "";
+    return `<div class="p" title="Kruskal-Wallis over the facies groups of this lithoclass and the rest">KW: ${one("F", g.kw_ff)} ${one("ECs", g.kw_ecs)}</div>`;
+  }
+  if (!has(g.p_ff) && !has(g.p_ecs)) return "";
+  const vs = g.level === "unit" ? `rest of ${g.litho}-[${(g.fallback || []).join("+")}], the group these units would otherwise get` : "rest of the lithoclass";
+  return `<div class="p" title="Mann-Whitney against the ${vs}, FDR-adjusted over the groups of this level">vs rest: ${one("F", g.p_ff)} ${one("ECs", g.p_ecs)}</div>`;
+}
+
+function caption(g) {
+  if (!g || !g.n) return `<div class="cap">n = 0</div>`;
+  return `<div class="cap">n ${g.n}${g.n_ecs !== g.n ? ` (ECs ${g.n_ecs})` : ""} · F ${fmt(exp(g.mean_log_ff))} · ECs ${fmt(exp(g.mean_log_surfcond), 3)}</div>`;
+}
+
+function renderBoard() {
+  const lithos = S.init.lithos;
+  const minN = S.options.min_n;
+  let html = `<div class="lrow"><div></div><div class="colhead">1 · Unit groups</div><div class="colhead">2 · Facies groups</div><div class="colhead">3 · Other facies → lithoclass</div></div>`;
+  for (const l of lithos) {
+    const g = S.grouping[l] || { unit: [], facies: [] };
+    const lit = S.groupById[`${l}|litho`];
+    // unit groups
+    let c1 = "";
+    g.unit.forEach((members, i) => {
+      const id = `${l}|unit|${members.join("+")}`, st = S.groupById[id];
+      const small = st && st.n < minN;
+      c1 += `<div class="box ${S.sel === id ? "sel" : ""} ${small ? "small-n" : ""}" data-drop="unit-box" data-litho="${l}" data-idx="${i}" data-gid="${id}">
+        <span class="tools">${members.length > 1 ? `<span data-act="split" title="split into single units">⇹</span>` : ""}<span data-act="remove" title="remove this unit group">×</span></span>
+        <div class="chips">${members.map((m) => chip(m, "unit", l, `data-from="unit"`)).join("")}</div>
+        ${caption(st)}${st ? pBadge(st) : ""}${small ? `<div class="warn">n &lt; ${minN}</div>` : ""}</div>`;
+    });
+    c1 += `<div class="slot" data-drop="unit-new" data-litho="${l}">+ unit</div>`;
+    // facies groups
+    let c2 = "";
+    const inGroup = new Set();
+    g.facies.forEach((members, i) => {
+      members.forEach((m) => inGroup.add(m));
+      const id = `${l}|facies|${members.join("+")}`, st = S.groupById[id];
+      const small = st && st.n < minN;
+      c2 += `<div class="box ${S.sel === id ? "sel" : ""} ${small ? "small-n" : ""}" data-drop="facies-box" data-litho="${l}" data-idx="${i}" data-gid="${id}">
+        <span class="tools">${members.length > 1 ? `<span data-act="split" title="split into single facies">⇹</span>` : ""}</span>
+        <div class="chips">${members.map((m) => chip(m, "facies", l, `data-from="facies"`)).join("")}</div>
+        ${caption(st)}${st ? pBadge(st) : ""}${small ? `<div class="warn">n &lt; ${minN}</div>` : ""}</div>`;
+    });
+    c2 += `<div class="slot" data-drop="facies-new" data-litho="${l}">+ facies group</div>`;
+    // rest -> lithoclass
+    const rest = S.init.facies.filter((f) => !inGroup.has(f));
+    const lid = `${l}|litho`;
+    const c3 = `<div class="box rest ${S.sel === lid ? "sel" : ""}" data-drop="facies-rest" data-litho="${l}" data-gid="${lid}">
+        <div class="chips">${rest.map((m) => chip(m, "facies", l, `data-from="rest"`)).join("") || `<span class="muted small">(none)</span>`}</div>
+        <div class="cap">lithoclass: ${lit ? `n ${lit.n} · F ${fmt(exp(lit.mean_log_ff))} · ECs ${fmt(exp(lit.mean_log_surfcond), 3)}` : "–"}</div>
+        ${lit ? pBadge(lit) : ""}</div>`;
+    // unit palette
+    const units = (S.ev && S.ev.units[l]) || {};
+    const usedU = new Set(g.unit.flat());
+    const pal = Object.entries(units).sort((a, b) => b[1] - a[1])
+      .map(([u, n]) => chip(u, "unit", l, `data-from="palette"`, n, usedU.has(u))).join("");
+    html += `<div class="lrow">
+      <div class="lhead">${l}<small>${S.init.litho_name[l]}</small><span class="n">n ${lit ? lit.n : 0}</span></div>
+      <div class="cell">${c1}</div><div class="cell">${c2}</div><div class="cell">${c3}</div>
+      <div class="palette" data-drop="unit-palette" data-litho="${l}"><span class="lbl">units (n):</span>${pal || `<span class="muted small">none</span>`}</div>
+    </div>`;
+  }
+  $("board").innerHTML = html;
+}
+
+function bindBoard() {
+  const board = $("board");
+  board.addEventListener("click", (e) => {
+    const act = e.target.dataset.act;
+    const box = e.target.closest(".box");
+    if (!box) return;
+    const l = box.dataset.litho, i = +box.dataset.idx;
+    if (act) {
+      const g = clone(S.grouping);
+      const kind = box.dataset.drop === "unit-box" ? "unit" : "facies";
+      if (act === "split") g[l][kind].splice(i, 1, ...g[l][kind][i].map((m) => [m]));
+      if (act === "remove") g[l][kind].splice(i, 1);
+      commit(g);
+      return;
+    }
+    S.sel = box.dataset.gid; S.litho = l;
+    renderBoard(); renderPlot(); renderTable();
+  });
+  board.addEventListener("dragstart", (e) => {
+    const c = e.target.closest(".chip");
+    if (!c) return;
+    e.dataTransfer.setData("text/plain", JSON.stringify({ kind: c.dataset.kind, name: c.dataset.name, litho: c.dataset.litho }));
+    e.dataTransfer.effectAllowed = "move";
+    S.drag = { kind: c.dataset.kind, litho: c.dataset.litho };
+  });
+  board.addEventListener("dragend", () => { S.drag = null; board.querySelectorAll(".over").forEach((x) => x.classList.remove("over")); });
+  const ok = (t) => {
+    if (!S.drag || !t || t.dataset.litho !== S.drag.litho) return false;
+    return S.drag.kind === "facies" ? t.dataset.drop.startsWith("facies") : t.dataset.drop.startsWith("unit");
+  };
+  board.addEventListener("dragover", (e) => {
+    const t = e.target.closest("[data-drop]");
+    board.querySelectorAll(".over").forEach((x) => { if (x !== t) x.classList.remove("over"); });
+    if (ok(t)) { e.preventDefault(); t.classList.add("over"); }
+  });
+  board.addEventListener("drop", (e) => {
+    const t = e.target.closest("[data-drop]");
+    if (!ok(t)) return;
+    e.preventDefault();
+    const d = JSON.parse(e.dataTransfer.getData("text/plain"));
+    move(d, t.dataset.drop, t.dataset.idx === undefined ? null : +t.dataset.idx);
+  });
+}
+
+function move(d, target, idx) {
+  const g = clone(S.grouping);
+  const L = g[d.litho] || (g[d.litho] = { unit: [], facies: [] });
+  const kind = d.kind;
+  const tgt = (target === `${kind}-box`) ? L[kind][idx] : null;
+  for (const arr of L[kind]) { const k = arr.indexOf(d.name); if (k >= 0) arr.splice(k, 1); }
+  if (tgt) tgt.push(d.name);
+  else if (target === `${kind}-new`) L[kind].push([d.name]);
+  L[kind] = L[kind].filter((a) => a.length).map((a) => sortMembers(kind, a));
+  commit(g);
+}
+
+// ------------------------------------------------------------------ scatter
+
+function shapePath(shape, x, y, r) {
+  switch (shape) {
+    case "square": return `M${x - r * .85},${y - r * .85}h${1.7 * r}v${1.7 * r}h${-1.7 * r}z`;
+    case "triangle": return `M${x},${y - r * 1.1}L${x + r},${y + r * .75}L${x - r},${y + r * .75}z`;
+    case "tri-down": return `M${x},${y + r * 1.1}L${x + r},${y - r * .75}L${x - r},${y - r * .75}z`;
+    case "diamond": return `M${x},${y - r * 1.15}L${x + r * 1.05},${y}L${x},${y + r * 1.15}L${x - r * 1.05},${y}z`;
+    default: return `M${x - r},${y}a${r},${r} 0 1,0 ${2 * r},0a${r},${r} 0 1,0 ${-2 * r},0`;
+  }
+}
+
+function hull(pts) {
+  if (pts.length < 3) return pts;
+  const p = pts.slice().sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  const cross = (o, a, b) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
+  const lo = [], up = [];
+  for (const q of p) { while (lo.length >= 2 && cross(lo[lo.length - 2], lo[lo.length - 1], q) <= 0) lo.pop(); lo.push(q); }
+  for (const q of p.reverse()) { while (up.length >= 2 && cross(up[up.length - 2], up[up.length - 1], q) <= 0) up.pop(); up.push(q); }
+  return lo.slice(0, -1).concat(up.slice(0, -1));
+}
+
+function niceLogTicks(lo, hi) {
+  const t = [];
+  for (let e = Math.floor(lo); e <= Math.ceil(hi); e++) for (const m of [1, 2, 5]) {
+    const v = Math.log10(m) + e; if (v >= lo - 1e-9 && v <= hi + 1e-9) t.push(v);
+  }
+  return t;
+}
+
+function renderPlot() {
+  if (!S.ev) return;
+  const l = S.litho, sel = S.groupById[S.sel];
+  $("plot-title").textContent = `Samples ${l} (${S.init.litho_name[l]})` + (sel ? ` · ${groupLabel(sel)}` : "");
+  const smp = S.ev.samples.filter((s) => s.litho === l && s.facies);
+  const W = 560, H = 430, m = { l: 56, r: 14, t: 10, b: 66 }, strip = 22;
+  const fin = smp.filter((s) => s.ECs);
+  const lf = smp.map((s) => Math.log10(s.F)), le = fin.map((s) => Math.log10(s.ECs));
+  const xr = [Math.min(...lf, 0.1) - 0.05, Math.max(...lf, 1) + 0.05];
+  const yr = le.length ? [Math.min(...le) - 0.1, Math.max(...le) + 0.1] : [-4, 0];
+  const pw = W - m.l - m.r, ph = H - m.t - m.b - strip;
+  const X = (v) => m.l + (v - xr[0]) / (xr[1] - xr[0]) * pw;
+  const Y = (v) => m.t + (1 - (v - yr[0]) / (yr[1] - yr[0])) * ph;
+  const yStrip = m.t + ph + strip / 2 + 6;
+  let s = `<svg viewBox="0 0 ${W} ${H}" xmlns="http://www.w3.org/2000/svg" font-size="11" font-family="inherit">`;
+  for (const v of niceLogTicks(xr[0], xr[1])) {
+    s += `<line x1="${X(v)}" x2="${X(v)}" y1="${m.t}" y2="${m.t + ph}" stroke="#eeede8"/>`;
+    s += `<text x="${X(v)}" y="${H - m.b + strip + 16}" text-anchor="middle" fill="#55544f">${+Math.pow(10, v).toPrecision(2)}</text>`;
+  }
+  for (const v of niceLogTicks(yr[0], yr[1])) {
+    s += `<line x1="${m.l}" x2="${m.l + pw}" y1="${Y(v)}" y2="${Y(v)}" stroke="#eeede8"/>`;
+    s += `<text x="${m.l - 6}" y="${Y(v) + 4}" text-anchor="end" fill="#55544f">${+Math.pow(10, v).toPrecision(2)}</text>`;
+  }
+  s += `<rect x="${m.l}" y="${m.t + ph + 6}" width="${pw}" height="${strip}" fill="#f6f6f3"/>`;
+  s += `<text x="${m.l - 6}" y="${yStrip + 4}" text-anchor="end" fill="#8a8984">ECs n/a</text>`;
+  s += `<text x="${m.l + pw / 2}" y="${H - 10}" text-anchor="middle" fill="#1f1f1d">formation factor F [–]</text>`;
+  s += `<text transform="translate(14,${m.t + ph / 2}) rotate(-90)" text-anchor="middle" fill="#1f1f1d">surface conductivity ECs [S/m]</text>`;
+
+  const groupsL = S.ev.groups.filter((g) => g.litho === l);
+  const showAll = $("show-all").checked;
+  const drawGroups = showAll ? groupsL.filter((g) => g.level !== "litho") : (sel ? [sel] : []);
+  const idsOf = (g) => new Set(g.level === "litho" ? g.ids_rest : g.ids);
+  const selIds = sel ? idsOf(sel) : new Set();
+  for (const g of drawGroups) {
+    const ids = idsOf(g), bold = sel && g.id === sel.id;
+    if ($("show-hull").checked) {
+      const pts = smp.filter((x) => ids.has(x.id) && x.ECs && !x.excluded).map((x) => [X(Math.log10(x.F)), Y(Math.log10(x.ECs))]);
+      const h = hull(pts);
+      if (h.length >= 3) s += `<path d="M${h.map((p) => p.join(",")).join("L")}Z" fill="${bold ? "rgba(31,31,29,.05)" : "none"}" stroke="${bold ? "#1f1f1d" : "#9a9994"}" stroke-width="${bold ? 1.6 : 1}" stroke-linejoin="round"/>`;
+    }
+    if ($("show-ell").checked && g.n > 1 && g.std_log_ff !== null && g.std_log_surfcond !== null) {
+      const L10 = Math.LN10;
+      const cx = X(g.mean_log_ff / L10), cy = Y(g.mean_log_surfcond / L10);
+      const x0 = X((g.mean_log_ff - g.std_log_ff) / L10), x1 = X((g.mean_log_ff + g.std_log_ff) / L10);
+      const y0 = Y((g.mean_log_surfcond + g.std_log_surfcond) / L10), y1 = Y((g.mean_log_surfcond - g.std_log_surfcond) / L10);
+      s += `<rect x="${x0}" y="${y0}" width="${x1 - x0}" height="${y1 - y0}" fill="none" stroke="${bold ? "#2a78d6" : "#9cc1ec"}" stroke-width="${bold ? 1.6 : 1}" stroke-dasharray="4 3" rx="3"/>`;
+      s += `<path d="M${cx - 6},${cy}h12M${cx},${cy - 6}v12" stroke="${bold ? "#2a78d6" : "#9cc1ec"}" stroke-width="2"/>`;
+      if (showAll) s += `<text x="${x1 + 3}" y="${y0 + 10}" fill="#55544f" font-size="10">${groupLabel(g)}</text>`;
+    }
+  }
+  // points: non-members first, members on top
+  const order = smp.slice().sort((a, b) => (selIds.has(a.id) ? 1 : 0) - (selIds.has(b.id) ? 1 : 0));
+  for (const x of order) {
+    const px = X(Math.log10(x.F));
+    const py = x.ECs ? Y(Math.log10(x.ECs)) : yStrip + ((x.id * 7) % 9 - 4);
+    const inSel = selIds.has(x.id);
+    const op = !sel || inSel ? 1 : 0.28;
+    const fill = x.excluded ? "#fff" : FACIES_COLOR[x.facies];
+    const stroke = x.excluded ? "#8a8984" : (inSel && sel.level !== "litho" ? "#1f1f1d" : "#4d4d4d");
+    const sw = inSel && sel.level !== "litho" ? 1.6 : 0.7;
+    s += `<path class="pt" data-id="${x.id}" d="${shapePath(FACIES_SHAPE[x.facies], px, py, 4.6)}" fill="${fill}" stroke="${stroke}" stroke-width="${sw}" opacity="${op}" style="cursor:pointer"/>`;
+    if (x.type !== "disturbed") s += `<circle cx="${px}" cy="${py}" r="1.4" fill="#1f1f1d" opacity="${op}" pointer-events="none"/>`;
+  }
+  s += `</svg>`;
+  $("plot").innerHTML = s;
+  $("plot-legend").innerHTML = S.init.facies.map((f) =>
+    `<span><svg width="14" height="14"><path d="${shapePath(FACIES_SHAPE[f], 7, 7, 5)}" fill="${FACIES_COLOR[f]}" stroke="#4d4d4d" stroke-width=".7"/></svg> ${f}</span>`).join("") +
+    `<span><svg width="14" height="14"><circle cx="7" cy="7" r="5" fill="#ccc" stroke="#4d4d4d" stroke-width=".7"/><circle cx="7" cy="7" r="1.4" fill="#1f1f1d"/></svg> other sample type (in situ / horizontal)</span>` +
+    `<span><svg width="14" height="14"><circle cx="7" cy="7" r="5" fill="#fff" stroke="#8a8984"/></svg> left out</span>`;
+}
+
+function groupLabel(g) {
+  if (g.level === "litho") return `${g.litho} lithoclass (${g.members.join(", ") || "–"})`;
+  return `${g.litho}-[${g.members.join("+")}]`;
+}
+
+function bindPlot() {
+  const plot = $("plot"), tip = $("tip");
+  plot.addEventListener("mousemove", (e) => {
+    const p = e.target.closest(".pt");
+    if (!p) { tip.style.display = "none"; return; }
+    const x = S.sampleById[p.dataset.id];
+    tip.innerHTML = `<b>${x.borehole} ${x.sample}</b> ${x.place || ""}<br>${x.strat} · ${x.litho} · ${x.facies}<br>` +
+      `${x.type}${x.sip5 ? " · SIP5" : ""}${x.floor ? " · ECs at floor" : ""} · ${fmt(x.depth, 1)} m<br>` +
+      `F ${fmt(x.F)} · ECs ${x.ECs ? fmt(x.ECs, 4) + " S/m" : "n/a"}${x.excluded ? "<br><i>left out (click to restore)</i>" : "<br><i>click to leave out</i>"}`;
+    tip.style.display = "block";
+    tip.style.left = (e.clientX + 14) + "px"; tip.style.top = (e.clientY + 10) + "px";
+  });
+  plot.addEventListener("mouseleave", () => { tip.style.display = "none"; });
+  plot.addEventListener("click", (e) => {
+    const p = e.target.closest(".pt"); if (!p) return;
+    const id = +p.dataset.id, op = clone(S.options);
+    op.excluded = op.excluded || [];
+    op.excluded = op.excluded.includes(id) ? op.excluded.filter((v) => v !== id) : [...op.excluded, id];
+    commit(null, op); renderOptions();
+  });
+  ["show-hull", "show-ell", "show-all"].forEach((id) => { $(id).onchange = renderPlot; });
+}
+
+function renderTable() {
+  if (!S.ev) return;
+  const rows = S.ev.groups.filter((g) => g.litho === S.litho);
+  const p = (v) => (v === null || v === undefined ? "–" : v < 0.001 ? "<0.001" : v.toFixed(3));
+  let h = `<table><tr><th>group</th><th>n</th><th>n ECs</th><th>F</th><th>σ ln F</th><th>ECs [S/m]</th><th>σ ln ECs</th><th>p F</th><th>p ECs</th></tr>`;
+  for (const g of rows) {
+    const pf = g.level === "litho" ? g.kw_ff : g.p_ff, pe = g.level === "litho" ? g.kw_ecs : g.p_ecs;
+    h += `<tr data-gid="${g.id}" class="${g.id === S.sel ? "sel" : ""}"><td>${g.level === "litho" ? "lithoclass (all)" : groupLabel(g)}</td><td>${g.n}</td><td>${g.n_ecs}</td>
+      <td>${fmt(exp(g.mean_log_ff))}</td><td>${fmt(g.std_log_ff)}</td><td>${fmt(exp(g.mean_log_surfcond), 4)}</td><td>${fmt(g.std_log_surfcond)}</td><td>${p(pf)}</td><td>${p(pe)}</td></tr>`;
+  }
+  $("group-table").innerHTML = h + `</table><p class="muted small">F and ECs: exp of the mean of ln (the median of the lognormal). p: Mann-Whitney against the rest (FDR); lithoclass row: Kruskal-Wallis over its groups.</p>`;
+  $("group-table").querySelectorAll("tr[data-gid]").forEach((tr) => {
+    tr.onclick = () => { S.sel = tr.dataset.gid; renderBoard(); renderPlot(); renderTable(); };
+  });
+}
+
+// ------------------------------------------------------------------ flight-line runs
+
+async function startRun() {
+  try {
+    const r = await api("/api/run", { grouping: S.grouping, options: S.options, boom: S.boom });
+    S.runId = r.id;
+    clearTimeout(S.pollTimer);
+    poll();
+  } catch (e) {
+    $("run-status").textContent = "run failed: " + e.message;
+  }
+}
+
+async function poll() {
+  const id = S.runId;
+  let r;
+  try { r = await api(`/api/result?id=${id}&ref=${S.ref}`); } catch (e) {
+    $("run-status").textContent = "waiting for the server… " + e.message;
+    S.pollTimer = setTimeout(poll, 1500); return;
+  }
+  if (id !== S.runId) return;
+  S.result = r;
+  const st = await api("/api/status").catch(() => null);
+  let msg = { queued: "queued", running: "running", done: `done in ${fmt(r.seconds, 1)} s`, error: "error: " + r.error, abandoned: "superseded" }[r.status] || r.status;
+  if (st && st.frames < st.frames_total) msg = `loading frames ${st.frames}/${st.frames_total}…`;
+  if (r.ref_status && r.ref_status !== "done") msg += ` · reference ${r.ref_status}`;
+  const nmc = r.areas ? Math.min(...r.areas.map((a) => a.n_mc || 0)) : 0;
+  if (nmc) msg += ` · ${nmc} realisations`;
+  $("run-status").textContent = msg;
+  $("run-progress").style.width = (100 * (r.progress || 0)) + "%";
+  renderCards();
+  if (r.areas && r.areas.some((a) => a.n_mc)) loadSection();
+  if (r.status === "queued" || r.status === "running" || (r.ref_status && r.ref_status !== "done")) S.pollTimer = setTimeout(poll, 400);
+}
+
+function cmpCls(a, b, higherBetter) {
+  if (a === null || b === null || a === undefined || b === undefined || Math.abs(a - b) < 1e-9) return "";
+  return (a > b) === higherBetter ? "better" : "worse";
+}
+
+function renderCards() {
+  const r = S.result;
+  if (!r || !r.areas) { $("area-cards").innerHTML = ""; return; }
+  const refLbl = (S.init.presets[S.ref] || {}).label || S.ref;
+  $("area-cards").innerHTML = r.areas.map((a) => {
+    if (!a.n_mc) return `<div class="card"><h3>${a.area} (${a.ab})</h3><p class="muted">running…</p></div>`;
+    const has = a.changed_q50 !== undefined;
+    const bar = has ? `<div class="dbar" title="class of q50 Cl: this grouping minus reference">${a.dclass_hist.map((v, i) => v > 0 ? `<div style="width:${100 * v}%;background:${DIFF_COL[i]}"></div>` : "").join("")}</div>` : "";
+    const v = a.val || {}, vr = v.run || {}, vf = v.ref || {};
+    const vrow = (lbl, k, d, hb, f = fmt) => `<tr><td>${lbl}</td><td class="${cmpCls(vr[k], vf[k], hb)}">${f(vr[k], d)}</td><td>${f(vf[k], d)}</td></tr>`;
+    const lines = has ? Object.entries(a.line_changed).sort((x, y) => y[1] - x[1]) : [];
+    return `<div class="card"><h3>${a.area} (${a.ab}) · ${a.n_layers} HEM layers</h3>
+      ${has ? `<div class="big">${pct(a.changed_q50)} <small>of the layers change Cl class (q50)</small></div>
+      <div class="muted small">q25 ${pct(a.changed_q25)} · q75 ${pct(a.changed_q75)} · saltier ${pct(a.higher_q50)} · fresher ${pct(a.lower_q50)} · median Δlog10 Cl ${fmt(a.dlog_q50[2], 3)} (5–95%: ${fmt(a.dlog_q50[0], 2)} – ${fmt(a.dlog_q50[4], 2)})</div>${bar}`
+        : `<p class="muted">reference not ready</p>`}
+      <table><tr><th>validation (≥ 1980)</th><th>this</th><th>ref</th></tr>
+        ${vrow("n measurements", "n", 0, true)}
+        ${vrow("q50 in measured class", "hit", 0, true, (x) => pct(x))}
+        ${vrow("mean |log10 error| q50", "mae_log", 3, false)}
+        ${vrow("median log10 error q50", "bias_log", 3, false)}
+        ${vrow("measured within q25–q75", "iqr_cover", 0, true, (x) => pct(x))}</table>
+      ${has ? `<div class="lines-list" title="share of layers that change class (q50) per line; click to show">${lines.map(([ln, f]) =>
+        `<span data-area="${a.area}" data-line="${ln}" class="${S.section && S.section.area === a.area && +S.section.line === +ln ? "sel" : ""}">${ln} ${pct(f)}</span>`).join("")}</div>` : ""}
+    </div>`;
+  }).join("") + `<p class="muted small" style="grid-column:1/-1">Reference: ${refLbl}. Same random numbers in both runs (lithoclass draws, HEM resistivity, F/ECs normals, EC25–Cl errors), so the differences come from the grouping. Validation: q50 against measured Cl in the HEM layer (detail classes 150 … 10 000 mg/l).</p>`;
+  $("area-cards").querySelectorAll(".lines-list span").forEach((sp) => {
+    sp.onclick = () => { S.section = { area: sp.dataset.area, line: +sp.dataset.line }; $("line-select").value = `${sp.dataset.area}|${sp.dataset.line}`; loadSection(true); renderCards(); };
+  });
+  // line selector
+  const sel = $("line-select");
+  if (!sel.options.length && r.areas.every((a) => a.lines)) {
+    sel.innerHTML = r.areas.map((a) => `<optgroup label="${a.area}">${a.lines.map((ln) => `<option value="${a.area}|${ln}">${a.ab} ${ln}</option>`).join("")}</optgroup>`).join("");
+    if (!S.section) { const [ar, ln] = sel.value.split("|"); S.section = { area: ar, line: +ln }; }
+  }
+}
+
+async function loadSection(force) {
+  if (!S.section || !S.runId) return;
+  const a = S.result && S.result.areas && S.result.areas.find((x) => x.area === S.section.area);
+  const key = `${S.runId}|${S.ref}|${S.section.area}|${S.section.line}|${a ? a.n_mc : 0}|${a ? a.ref_n_mc : 0}`;
+  if (!force && key === S.sectionKey) return;
+  S.sectionKey = key;
+  try {
+    S.secData = await api(`/api/section?id=${S.runId}&ref=${S.ref}&area=${S.section.area}&line=${S.section.line}`);
+    drawSection();
+  } catch (e) { /* not yet available */ }
+}
+
+function clsOf(v) {
+  if (v === null || v === undefined) return -1;
+  let k = 0; for (const b of S.init.cl_legend) if (v >= b) k++;
+  return k;
+}
+
+function drawSection() {
+  const d = S.secData; if (!d) return;
+  const cv = $("section"), dpr = window.devicePixelRatio || 1;
+  const W = cv.clientWidth, H = 300;
+  cv.width = W * dpr; cv.height = H * dpr; cv.style.height = H + "px";
+  const ctx = cv.getContext("2d"); ctx.scale(dpr, dpr);
+  ctx.clearRect(0, 0, W, H);
+  const mode = document.querySelector("input[name=secmode]:checked").value;
+  const qi = +$("sec-q").value;
+  const m = { l: 48, r: 10, t: 8, b: 26 };
+  const n = d.dist.length;
+  let x0 = Infinity, x1 = -Infinity, zt = -Infinity, zb = Infinity;
+  for (let i = 0; i < n; i++) { x0 = Math.min(x0, d.dist[i] - d.half[i]); x1 = Math.max(x1, d.dist[i] + d.half[i]); zt = Math.max(zt, d.top[i]); zb = Math.min(zb, d.bottom[i]); }
+  const X = (v) => m.l + (v - x0) / (x1 - x0) * (W - m.l - m.r);
+  const Y = (v) => m.t + (zt - v) / (zt - zb) * (H - m.t - m.b);
+  S.secHit = [];
+  for (let i = 0; i < n; i++) {
+    const c = clsOf(d.q[i][qi]), cr = d.q_ref ? clsOf(d.q_ref[i][qi]) : -1;
+    let col;
+    if (mode === "run") col = c < 0 ? NODATA : CL_COL[c];
+    else if (mode === "ref") col = cr < 0 ? NODATA : CL_COL[cr];
+    else col = (c < 0 || cr < 0) ? NODATA : DIFF_COL[Math.max(-4, Math.min(4, c - cr)) + 4];
+    const xa = X(d.dist[i] - d.half[i]), xb = X(d.dist[i] + d.half[i]), ya = Y(d.top[i]), yb = Y(d.bottom[i]);
+    ctx.fillStyle = col;
+    ctx.fillRect(xa, ya, Math.max(xb - xa, 1), Math.max(yb - ya, 1));
+    S.secHit.push([xa, xb, ya, yb, i]);
+  }
+  ctx.fillStyle = "#55544f"; ctx.font = "11px system-ui"; ctx.strokeStyle = "#cfcec8";
+  const step = (zt - zb) > 120 ? 50 : 25;
+  for (let z = Math.ceil(zb / step) * step; z <= zt; z += step) {
+    ctx.beginPath(); ctx.moveTo(m.l - 4, Y(z)); ctx.lineTo(m.l, Y(z)); ctx.stroke();
+    ctx.textAlign = "right"; ctx.fillText(z + " m", m.l - 6, Y(z) + 4);
+  }
+  const kmStep = (x1 - x0) > 8000 ? 2000 : 1000;
+  for (let x = Math.ceil(x0 / kmStep) * kmStep; x <= x1; x += kmStep) {
+    ctx.textAlign = "center"; ctx.fillText((x / 1000) + " km", X(x), H - 8);
+  }
+  const lg = mode === "diff" ? DIFF_LBL.map((l, i) => [l, DIFF_LCOL[i]]) : CL_NAMES.map((l, i) => [l + " mg/l", CL_COL[i]]);
+  $("section-legend").innerHTML = lg.map(([l, c]) => `<span><span class="sw" style="background:${c}"></span>${l}</span>`).join("") +
+    `<span><span class="sw" style="background:${NODATA}"></span>no value</span>` +
+    `<span class="muted">${d.area}, line ${d.line}; ${mode === "diff" ? "class of this grouping minus class of the reference" : "chloride class"}, ${["q25", "q50", "q75"][qi]}</span>`;
+}
+
+function bindSection() {
+  $("line-select").onchange = (e) => { const [a, l] = e.target.value.split("|"); S.section = { area: a, line: +l }; loadSection(true); renderCards(); };
+  document.querySelectorAll("input[name=secmode]").forEach((r) => { r.onchange = drawSection; });
+  $("sec-q").onchange = drawSection;
+  window.addEventListener("resize", drawSection);
+  const cv = $("section"), tip = $("tip");
+  cv.addEventListener("mousemove", (e) => {
+    const b = cv.getBoundingClientRect(), x = e.clientX - b.left, y = e.clientY - b.top;
+    const h = (S.secHit || []).find(([xa, xb, ya, yb]) => x >= xa && x <= xb && y >= ya && y <= yb);
+    if (!h) { tip.style.display = "none"; return; }
+    const d = S.secData, i = h[4], q = d.q[i], qr = d.q_ref ? d.q_ref[i] : null;
+    const f = (a) => (a ? a.map((v) => (v === null ? "–" : Math.round(v))).join(" / ") : "–");
+    tip.innerHTML = `${fmt(d.top[i], 1)} to ${fmt(d.bottom[i], 1)} m · ${fmt(d.dist[i] / 1000, 2)} km<br>Cl q25/q50/q75 [mg/l]<br>this: ${f(q)}<br>ref: ${f(qr)}<br>ECw q50 ${fmt(d.ecw[i], 2)} mS/cm`;
+    tip.style.display = "block"; tip.style.left = (e.clientX + 14) + "px"; tip.style.top = (e.clientY + 10) + "px";
+  });
+  cv.addEventListener("mouseleave", () => { tip.style.display = "none"; });
+}
+
+// ------------------------------------------------------------------ header actions
+
+function download(name, text, type) {
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([text], { type }));
+  a.download = name; a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+
+function bindHeader() {
+  $("preset").onchange = (e) => { S.preset = e.target.value; };
+  $("btn-reset").onclick = () => { const p = S.init.presets[$("preset").value]; commit(clone(p.grouping), clone(p.options)); renderOptions(); };
+  $("btn-suggest").onclick = async () => {
+    $("btn-suggest").disabled = true;
+    try { const r = await api("/api/suggest", { options: S.options }); commit(r.grouping); } catch (e) { alert(e.message); }
+    $("btn-suggest").disabled = false;
+  };
+  $("btn-undo").onclick = undo;
+  document.addEventListener("keydown", (e) => { if ((e.ctrlKey || e.metaKey) && e.key === "z" && !/INPUT|SELECT/.test(e.target.tagName)) { e.preventDefault(); undo(); } });
+  $("ref").onchange = (e) => { S.ref = e.target.value; save(); S.sectionKey = null; clearTimeout(S.pollTimer); poll(); };
+  const lutDl = async (model) => {
+    const csv = await api("/api/lut", { grouping: S.grouping, options: S.options, boom: S.boom, model });
+    download(`look_up_table_ff_ECs_${model}_explorer_${S.runId || "x"}_ln_SIP3_SIP5.csv`, csv, "text/csv");
+  };
+  $("btn-lut-g").onclick = () => lutDl("geotop");
+  $("btn-lut-r").onclick = () => lutDl("regis");
+  $("btn-export").onclick = () => download(`grouping_${S.runId || "x"}.json`,
+    JSON.stringify({ grouping: S.grouping, options: S.options, boom: S.boom }, null, 1), "application/json");
+  $("file-import").onchange = async (e) => {
+    const f = e.target.files[0]; if (!f) return;
+    try {
+      const j = JSON.parse(await f.text());
+      if (!j.grouping) throw new Error("no grouping in file");
+      if (j.boom !== undefined) S.boom = j.boom;
+      commit(j.grouping, { ...S.init.defaults, ...(j.options || {}) }); renderOptions();
+    } catch (err) { alert("Import failed: " + err.message); }
+    e.target.value = "";
+  };
+}
+
+// ------------------------------------------------------------------ start
+
+async function main() {
+  S.init = await api("/api/init");
+  const names = Object.keys(S.init.presets);
+  $("preset").innerHTML = names.map((n) => `<option value="${n}">${S.init.presets[n].label}</option>`).join("");
+  $("ref").innerHTML = names.map((n) => `<option value="${n}">${n}</option>`).join("");
+  loadPreset(names.includes("v5g") ? "v5g" : names[0]);
+  try {
+    const saved = JSON.parse(localStorage.getItem("ffecs-grouping") || "null");
+    if (saved && saved.grouping) {
+      S.grouping = saved.grouping; S.options = { ...S.init.defaults, ...saved.options };
+      if (saved.boom !== undefined) S.boom = saved.boom;
+      if (saved.ref && names.includes(saved.ref)) S.ref = saved.ref;
+    }
+  } catch (e) { /* ignore */ }
+  // ?preset=v5n&ref=v5g: start from a preset (overrides the saved grouping) and/or compare with a reference
+  const qp = new URLSearchParams(location.search);
+  if (qp.get("preset") && names.includes(qp.get("preset"))) loadPreset(qp.get("preset"));
+  if (qp.get("ref") && names.includes(qp.get("ref"))) S.ref = qp.get("ref");
+  if (qp.get("litho") && S.init.lithos.includes(qp.get("litho"))) S.litho = qp.get("litho");
+  $("preset").value = S.preset; $("ref").value = S.ref;
+  renderOptions(); bindOptions(); bindBoard(); bindPlot(); bindSection(); bindHeader();
+  evaluate(); startRun();
+}
+main().catch((e) => { document.body.insertAdjacentHTML("afterbegin", `<p style="color:#b3261e;padding:10px">Could not start: ${e.message}</p>`); });

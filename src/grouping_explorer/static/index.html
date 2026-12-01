@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FF / ECs grouping explorer</title>
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<header>
+  <h1>FF / ECs grouping explorer</h1>
+  <div class="bar">
+    <label>Start from <select id="preset"></select></label>
+    <button id="btn-reset" title="Back to the selected preset (grouping and sample options)">Reset</button>
+    <button id="btn-suggest" title="Groups from Kruskal-Wallis / Dunn and Mann-Whitney tests on the current samples">Suggest from tests</button>
+    <button id="btn-undo" title="Undo (Ctrl+Z)">Undo</button>
+    <span class="sep"></span>
+    <label>Compare with <select id="ref"></select></label>
+    <span class="sep"></span>
+    <button id="btn-lut-g">LUT GeoTOP</button>
+    <button id="btn-lut-r">LUT REGIS</button>
+    <button id="btn-export">Export grouping</button>
+    <label class="file">Import<input type="file" id="file-import" accept=".json"></label>
+  </div>
+</header>
+
+<section id="options" class="panel">
+  <div class="opt"><b>Samples</b><span id="opt-types"></span></div>
+  <div class="opt"><label><input type="checkbox" id="opt-sip5"> SIP5 where SIP3 ECs is missing</label></div>
+  <div class="opt"><b>ECs at the floor (1e-4 S/m)</b>
+    <label><input type="radio" name="floor" value="value"> as value</label>
+    <label><input type="radio" name="floor" value="missing"> missing (keep F)</label>
+    <label><input type="radio" name="floor" value="exclude"> leave sample out</label></div>
+  <div class="opt"><label>min n <input type="number" id="opt-minn" min="2" max="30" step="1"></label>
+    <label>α <input type="number" id="opt-alpha" min="0.001" max="0.5" step="0.01"></label>
+    <label><input type="checkbox" id="opt-boom" checked> Boom Clay derived</label></div>
+  <div class="opt muted" id="opt-summary"></div>
+</section>
+
+<main>
+  <section class="panel" id="board-panel">
+    <div class="panel-head">
+      <h2>Groups</h2>
+      <span class="muted">Drag chips between boxes to merge or split. Unit groups override facies groups, facies
+        groups override the lithoclass. Click a box to show its samples.</span>
+    </div>
+    <div id="board"></div>
+  </section>
+
+  <section class="panel" id="plot-panel">
+    <div class="panel-head">
+      <h2 id="plot-title">Samples</h2>
+      <span class="toggles">
+        <label><input type="checkbox" id="show-hull" checked> outline</label>
+        <label><input type="checkbox" id="show-ell" checked> ±1σ</label>
+        <label><input type="checkbox" id="show-all"> all groups</label>
+      </span>
+    </div>
+    <div id="plot"></div>
+    <div id="plot-legend" class="legend"></div>
+    <p class="muted small">Log axes. Box: the lognormal F × ECs draw of the selected group (mean ± 1σ of ln F and
+      ln ECs, independent, as in the look-up table). Click a sample to leave it out (or back in).
+      ECs at the floor treated as missing: plotted on the bottom strip.</p>
+    <div id="group-table"></div>
+  </section>
+</main>
+
+<section class="panel" id="lines-panel">
+  <div class="panel-head">
+    <h2>Flight lines (test set: 3 × 16 lines, validation measurements)</h2>
+    <span id="run-status" class="muted"></span>
+    <div class="progress"><div id="run-progress"></div></div>
+  </div>
+  <div id="area-cards"></div>
+  <div id="section-wrap">
+    <div class="section-head">
+      <label>Line <select id="line-select"></select></label>
+      <label><input type="radio" name="secmode" value="diff" checked> class change vs reference</label>
+      <label><input type="radio" name="secmode" value="run"> Cl q50 (this grouping)</label>
+      <label><input type="radio" name="secmode" value="ref"> Cl q50 (reference)</label>
+      <label>quantile <select id="sec-q"><option value="0">q25</option><option value="1" selected>q50</option><option value="2">q75</option></select></label>
+    </div>
+    <canvas id="section" height="300"></canvas>
+    <div id="section-legend" class="legend"></div>
+  </div>
+</section>
+<div id="tip" class="tip"></div>
+<script src="app.js"></script>
+</body>
+</html>
