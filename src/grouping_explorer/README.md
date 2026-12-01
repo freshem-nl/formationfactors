@@ -23,6 +23,23 @@ itself only needs the frames written to `data/2-interim/grouping_explorer`, the 
 `data/1-external/20261113_tbl20_WPchloride_FFdata.xlsx`, and the run outputs in `data/4-output` that the presets
 and side avenues come from.
 
+## Share with colleagues
+
+```
+python src/grouping_explorer/bundle.py          # -> dist/ffecs_grouping_explorer_<date>.zip (about 170 MB)
+```
+
+This builds a self-contained package: the app, a snapshot of all its data (frames, lab table, unit tables, side
+avenues, presets, EC25-Cl relations, DINOloket nomenclator) in `data/`, a `pixi.toml` with `pixi.lock`,
+`start_explorer.bat`, and a README for users. Colleagues install [pixi](https://pixi.sh) once, unzip, and
+double-click `start_explorer.bat`. They need neither this repository nor `chloride_uncertainties` or Nextcloud.
+
+By default the builder checks the package: it installs the environment in it, starts the server from the package
+and requires the v5g preset to give 0% class change against the v5g reference. `--no-check` skips that.
+`--n-mc 100` ships the first 100 realisations for a smaller zip. `paths.py` decides where the data comes from: the
+repository, or the `data/` folder of a package (marked by `data/bundle.json`; `FFECS_EXPLORER_DATA` points
+elsewhere). The lab table goes into the package, so share the package only within the project.
+
 ## What you can do
 
 - **Start from a preset.** v5g is the test-based grouping (disturbed + unpaired in-situ samples, ECs floor missing).
@@ -122,6 +139,8 @@ soundings per line.
 | `lut.py` | look-up table from a grouping (mirrors `look_up_table_monte_carlo.py`, v5 without in-situ unit statistics) |
 | `nomenclator.py` | DINOloket nomenclator: fetch and cache formations, members and beds; lookup of lab codes |
 | `server.py` | HTTP server and JSON API, background runs |
+| `paths.py` | data locations: repository (development) or package `data/` folder |
+| `bundle.py` | builds, checks and zips the package for colleagues |
 | `static/` | front end (plain HTML/JS/CSS, no build step) |
 | `test_grouping_explorer.py` | `python -m unittest discover -s src/grouping_explorer -p "test_*.py"` |
 

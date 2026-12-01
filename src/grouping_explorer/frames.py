@@ -31,9 +31,11 @@ import numpy as np
 import pandas as pd
 import scipy.sparse as sp
 
-ROOT = Path(__file__).resolve().parents[2]
+import paths  # noqa: E402
+
+ROOT = paths.REPO
 CU_ROOT = Path(os.environ.get("CHLORIDE_UNCERTAINTIES_ROOT", ROOT.parent / "chloride_uncertainties"))
-FRAME_DIR = ROOT / "data/2-interim/grouping_explorer"
+FRAME_DIR = paths.FRAME_DIR
 AREAS = {"north": "N", "noord-holland": "NH", "south": "Z"}
 GEOM = ["x", "y", "top", "bottom"]
 N_MC = 200
@@ -54,6 +56,26 @@ def chain_modules():
     """compare_lut_versions (clv), compare_cl_relations (ccr) and hem2chloride (h2c) of chloride_uncertainties."""
     clv = load_module("compare_lut_versions", CU_ROOT / "src/4-analyze/compare_lut_versions.py")
     return clv, clv.ccr, clv.h2c
+
+
+def frame_file(ab: str, key: str) -> Path | None:
+    """The frame of an area and key (any number of realisations), or None."""
+    hits = sorted(FRAME_DIR.glob(f"{ab}_{key}_nmc*.npz"))
+    return hits[-1] if hits else None
+
+
+def write_relations() -> Path:
+    """EC25-Cl relations of the areas (hem2chloride.EC_CL_RELATIONS + EC_SIGMA_RANGE) next to the frames, so
+    the explorer does not need hem2chloride at run time."""
+    import json
+    h2c = chain_modules()[2]
+    rel = {a: {k: (list(v) if isinstance(v, tuple) else v) for k, v in h2c.EC_CL_RELATIONS[a].items()}
+           for a in AREAS}
+    out = {"relations": rel, "sigma_range": list(h2c.EC_SIGMA_RANGE),
+           "source": "chloride_uncertainties/src/3-model/hem2chloride.py (EC_CL_RELATIONS, EC_SIGMA_RANGE)"}
+    FRAME_DIR.mkdir(parents=True, exist_ok=True)
+    paths.CL_RELATIONS.write_text(json.dumps(out, indent=1), encoding="utf-8")
+    return paths.CL_RELATIONS
 
 
 def overlap_matrix(h2c, cells: pd.DataFrame, pts: pd.DataFrame) -> sp.csr_matrix:
@@ -128,6 +150,7 @@ if __name__ == "__main__":
     p.add_argument("--areas", nargs="+", default=list(AREAS.values()), choices=list(AREAS.values()))
     p.add_argument("--keys", nargs="+", default=["lines", "val"], choices=["lines", "val"])
     a = p.parse_args()
+    write_relations()
     for area, ab in AREAS.items():
         if ab in a.areas:
             for k in a.keys:

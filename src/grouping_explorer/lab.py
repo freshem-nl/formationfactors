@@ -19,8 +19,10 @@ import numpy as np
 import pandas as pd
 from scipy import stats
 
-ROOT = Path(__file__).resolve().parents[2]
-FN_LAB = Path(os.environ.get("FRESHEM_LAB_FILE", ROOT / "data/1-external/20261113_tbl20_WPchloride_FFdata.xlsx"))
+import paths  # noqa: E402
+
+ROOT = paths.REPO
+FN_LAB = paths.LAB_TABLE
 FF, ECS = "SIP3_FormationFactor_F_3W_unitless", "SIP3_SurfCond_Sigmas_3W_S/m"
 ECS_FLOOR = 1.01e-4
 LITHOS = ["v", "k", "kz", "zf", "zm", "zg"]
@@ -486,7 +488,11 @@ PRESET_RUNS = {  # name -> (run folder, unit groups, options, label); keep in sy
 
 def presets() -> dict:
     """Groupings of the published runs: unit groups from SPECIAL_*, facies groups from the run's
-    lithofacies_for_monte_carlo.csv. {name: {"label", "options", "grouping"}}."""
+    lithofacies_for_monte_carlo.csv. {name: {"label", "options", "grouping"}}. A package reads them from
+    presets.json (written by bundle.py)."""
+    if paths.PRESETS is not None:
+        import json
+        return json.loads(paths.PRESETS.read_text(encoding="utf-8")) if paths.PRESETS.exists() else {}
     res = {}
     for name, (run, special, opts, label) in PRESET_RUNS.items():
         fn = OUT / run / "SIP3_SIP5_combined/for_monte_carlo/lithofacies_for_monte_carlo.csv"

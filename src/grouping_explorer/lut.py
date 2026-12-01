@@ -20,10 +20,9 @@ import pandas as pd
 
 import lab
 
-ROOT = lab.ROOT
-PATH_GEOTOP_CODES = ROOT / "data/1-external/GeoTOP_formaties_afzettingsmilieus _JanG_final.csv"
-PATH_REGIS_CODES = ROOT / "data/1-external/regis_formaties_afzettingsmilieus _JanG_final.csv"
-FN_SIDE = ROOT / "data/4-output/ff_ecs_uncertainty_20261113_tests/side_avenues/side_avenue_distributions.json"
+PATH_GEOTOP_CODES = lab.paths.GEOTOP_CODES
+PATH_REGIS_CODES = lab.paths.REGIS_CODES
+FN_SIDE = lab.paths.SIDE
 LITHO_INDEX = {"a": 0, "v": 1, "k": 2, "kz": 3, "zf": 5, "zm": 6, "zg": 7, "g": 8, "sch": 9}
 WATER_CODE = 8000
 COLS = ["unit_cd", "unit_nr", "facies", "LITHOKLASSE_CD", "lithoclass_id", "strat_short_name", "strat_match",

@@ -18,8 +18,9 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[2]
-CACHE = ROOT / "data/2-interim/grouping_explorer/dinoloket_nomenclator_NU.json"
+import paths  # noqa: E402
+
+CACHE = paths.NOMENCLATOR
 BASE_URL = "https://www.dinoloket.nl"
 GROUP_PATH = "/stratigrafische-nomenclator/boven-noordzee-groep"
 # A plain Python user agent is blocked by the site; a browser-like one is not (as in hydrogeology-explorer).

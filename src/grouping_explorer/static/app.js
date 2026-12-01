@@ -916,6 +916,8 @@ function bindStratTips() {
 
 async function main() {
   S.init = await api("/api/init");
+  const b = S.init.bundle;
+  if (b) $("bundle-info").textContent = `package ${b.version} · data of ${b.created.slice(0, 10)} · lab table ${b.lab_table}`;
   const names = Object.keys(S.init.presets);
   $("preset").innerHTML = names.map((n) => `<option value="${n}">${S.init.presets[n].label}</option>`).join("");
   $("ref").innerHTML = names.map((n) => `<option value="${n}">${n}</option>`).join("");

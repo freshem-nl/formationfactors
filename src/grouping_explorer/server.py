@@ -42,7 +42,11 @@ import lut  # noqa: E402
 import nomenclator as nm  # noqa: E402
 
 STATIC = HERE / "static"
-STAGES = (50, 200)  # realisations: quick first pass, then the full set
+STAGES = (50, 200)  # realisations: quick first pass, then the full set (capped at the realisations of the frames)
+
+
+def stages(n_frame: int) -> tuple:
+    return tuple(sorted({min(s, n_frame) for s in STAGES}))
 VAL_MIN_YEAR = 1980
 CL_DETAIL = (150.0, 300.0, 500.0, 1000.0, 1500.0, 3000.0, 5000.0, 10000.0)  # validation classes
 
@@ -152,30 +156,29 @@ class Engine:
 
     def _execute(self, run: Run):
         run.status = "running"
-        n_tot = STAGES[-1]
         areas = list(fr.AREAS)
+        st = stages(min(self.frames[(a, k)].n_mc for a in areas for k in ("lines", "val")))
         tabs = {(a, k): en.tables(self.frames[(a, k)], run.luts) for a in areas for k in ("lines", "val")}
         ecws = {}
-        steps = len(areas) * len(STAGES)
+        steps = len(areas) * len(st)
         done = 0
-        for si, n in enumerate(STAGES):
-            j0 = 0 if si == 0 else STAGES[si - 1]
+        for si, n in enumerate(st):
+            j0 = 0 if si == 0 else st[si - 1]
             for a in areas:
                 if not run.id.startswith("ref-") and self.latest != run.id:
                     run.status = "abandoned"
                     return
                 f = self.frames[(a, "lines")]
                 ecws[a] = en.ecw(f, run.luts, n_mc=n, out=ecws.get(a), j0=j0, tabs=tabs[(a, "lines")])
-                res = run.areas.setdefault(a, {})
-                res["lines"] = en.summary(f, ecws[a], n)
+                lines = en.summary(f, ecws[a], n)
                 fv = self.frames[(a, "val")]
                 ev = en.ecw(fv, run.luts, n_mc=n, tabs=tabs[(a, "val")])
-                res["val"] = en.summary(fv, ev, n)
-                res["n"] = n
+                # one assignment: a result request in between never sees a half-filled area
+                run.areas[a] = {"lines": lines, "val": en.summary(fv, ev, n), "n": n}
                 done += 1
                 run.progress = done / steps
         run.status, run.seconds = "done", time.time() - run.t0
-        del ecws, n_tot
+        del ecws
 
 
 ENGINE: Engine | None = None
@@ -221,6 +224,8 @@ def compare(run: Run, ref: Run) -> dict:
     out = []
     for a, ab in fr.AREAS.items():
         r, b = run.areas.get(a), ref.areas.get(a) if ref else None
+        r = r if r and "lines" in r else None
+        b = b if b and "lines" in b else None
         item = {"area": a, "ab": ab, "n_mc": r["n"] if r else 0, "ref_n_mc": b["n"] if b else 0}
         if r is not None:
             meta = ENGINE.frames[(a, "lines")].meta
@@ -302,7 +307,8 @@ def init_payload():
     pres = lab.presets()
     return {"presets": pres, "types": lab.TYPES, "lithos": lab.LITHOS, "litho_name": lab.LITHO_NAME,
             "facies": lab.FACIES_ORDER, "facies_of": lab.FACIES_OF, "defaults": lab.DEFAULT_OPTIONS,
-            "cl_legend": en.CL_LEGEND, "areas": fr.AREAS, "stages": STAGES, "status": status()}
+            "cl_legend": en.CL_LEGEND, "areas": fr.AREAS, "stages": STAGES, "status": status(),
+            "bundle": fr.paths.bundle_info()}
 
 
 def status():
@@ -431,10 +437,11 @@ def main():
     p.add_argument("--no-browser", action="store_true")
     p.add_argument("--no-fetch", action="store_true", help="do not fetch the DINOloket nomenclator when it is missing")
     a = p.parse_args()
-    missing = [f"{ab}_{k}" for ab in fr.AREAS.values() for k in ("lines", "val")
-               if not (fr.FRAME_DIR / f"{ab}_{k}_nmc{fr.N_MC}.npz").exists()]
+    missing = [f"{ab}_{k}" for ab in fr.AREAS.values() for k in ("lines", "val") if fr.frame_file(ab, k) is None]
     if missing:
-        sys.exit(f"frames missing ({', '.join(missing)}): run python src/grouping_explorer/frames.py first")
+        hint = ("the package is incomplete" if fr.paths.BUNDLE
+                else "run python src/grouping_explorer/frames.py first")
+        sys.exit(f"frames missing ({', '.join(missing)}) in {fr.FRAME_DIR}: {hint}")
     try:
         srv = ThreadingHTTPServer(("127.0.0.1", a.port), Handler)
     except OSError as e:

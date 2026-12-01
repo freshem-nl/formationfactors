@@ -62,8 +62,10 @@ class Frame:
 
 
 def load_frame(area: str, key: str, n_mc: int = fr.N_MC) -> Frame:
+    """Frame of an area and key; the file with n_mc realisations, else the one that is there (package)."""
     ab = fr.AREAS[area]
-    z = np.load(fr.FRAME_DIR / f"{ab}_{key}_nmc{n_mc}.npz")
+    fn = fr.FRAME_DIR / f"{ab}_{key}_nmc{n_mc}.npz"
+    z = np.load(fn if fn.exists() else fr.frame_file(ab, key))
     models = {}
     for m in ("g", "r"):
         W = sp.csr_matrix((z[f"{m}_W_data"], z[f"{m}_W_indices"], z[f"{m}_W_indptr"]), shape=tuple(z[f"{m}_W_shape"]))
@@ -97,8 +99,11 @@ _REL = {}
 def relation(area: str) -> dict:
     """Parameters of the regional EC25-Cl relation of the area (hem2chloride.EC_CL_RELATIONS)."""
     if area not in _REL:
-        h2c = fr.chain_modules()[2]
-        _REL[area] = dict(h2c.EC_CL_RELATIONS[area], sigma_range=h2c.EC_SIGMA_RANGE)
+        import json
+        if not fr.paths.CL_RELATIONS.exists():  # frames built before cl_relations.json existed
+            fr.write_relations()
+        d = json.loads(fr.paths.CL_RELATIONS.read_text(encoding="utf-8"))
+        _REL[area] = dict(d["relations"][area], sigma_range=tuple(d["sigma_range"]))
     return _REL[area]
 
 
