@@ -65,11 +65,13 @@ else:
 
 path_results_facies_litho =  f"{path_monte_carlo}/lithofacies_for_monte_carlo.csv"
 path_results_litho = f"{path_monte_carlo}/litho_for_monte_carlo.csv"
+path_shells_gravel = f"data/4-output/unc_propagation_shellsgravel/FF_shells_gravel_for_monte_carlo.csv"
 
+# mean_dist_ff_grind = 6.5 # Freshem-zeeland
+# mean_dist_ff_schelpen = 5.0 # Freshem-zeeland
 
-mean_dist_ff_grind = 6.5
-mean_dist_ff_schelpen = 5.0
-replacement_litho = "zm" # for "antropogeen" use statistics of this lithoklasse as replacement for missing values
+replacement_litho_a = "zm" # for "antropogeen" use statistics of this lithoklasse as replacement for missing values
+replacement_litho_ecs_shells_gravel = "zg" # use ECs statistics of this lithoklasse as replacement for missing values in shells and gravel
 
 conversion_factor = 1000/100 # from S/m to mS/cm
 
@@ -147,7 +149,7 @@ regis_codes = pd.read_csv(path_regis_codes)
 results_litho = pd.read_csv(path_results_litho, index_col=0).reset_index()
 results_strat_litho = pd.read_csv(path_results_strat_litho, index_col=0).reset_index()
 results_facies_litho = pd.read_csv(path_results_facies_litho, index_col=0).reset_index()
-
+results_shells_gravel = pd.read_csv(path_shells_gravel, index_col=0).reset_index()
 
 
 
@@ -532,36 +534,44 @@ if LUT_VERSION == "v5":  # gravel and shells: derived F = phi^-m, ECs of the gen
         lookup_table.loc[mask, "groepering_statistiek"] = f"{litho}-[phi^-m]"
     lithoklasse_uit_literatuur = ["a"]
 
+mean_dist_ff_shells = results_shells_gravel.loc[results_shells_gravel["LITHOKLASSE_CD"] == "sch", "mean_log_ff"].values[0]
+std_dist_ff_shells = results_shells_gravel.loc[results_shells_gravel["LITHOKLASSE_CD"] == "sch", "std_log_ff"].values[0]
+
+mean_dist_ff_gravel = results_shells_gravel.loc[results_shells_gravel["LITHOKLASSE_CD"] == "g", "mean_log_ff"].values[0]
+std_dist_ff_gravel = results_shells_gravel.loc[results_shells_gravel["LITHOKLASSE_CD"] == "g", "std_log_ff"].values[0]
+
+replacement_ecs_shells_gravel = results_litho.loc[results_litho["LITHOKLASSE_CD"] == replacement_litho_ecs_shells_gravel]
+
 
 for litho in lithoklasse_uit_literatuur:
 
     if litho == "g":
-        mean_dist_ff = mean_dist_ff_grind
-        mean_dist_surfcond = 0
-        std_dist_ff = 0
-        std_dist_surfcond = 0
-        source = "literatuur"
+        mean_dist_ff = mean_dist_ff_gravel
+        mean_dist_surfcond = replacement_ecs_shells_gravel["mean_log_surfcond"].values[0] #TODO: omzetten naar lognorm? hoe? of deze dan norm neerzetten?
+        std_dist_ff = std_dist_ff_gravel
+        std_dist_surfcond = replacement_ecs_shells_gravel["std_log_surfcond"].values[0]
+        source = "ff_statistiek_porositeit_grind, ecs_statistiek_zg" # formation factor determined based on statistics porosity and ECs based on stats "zg"
         group = ""
         n = np.nan
-        dist_type = "norm"  # literature value in linear space
+        dist_type = "lognorm"
     elif litho == "sch":
-        mean_dist_ff = mean_dist_ff_schelpen
-        mean_dist_surfcond = 0
-        std_dist_ff = 0
-        std_dist_surfcond = 0
-        source = "literatuur"
+        mean_dist_ff = mean_dist_ff_shells
+        mean_dist_surfcond = replacement_ecs_shells_gravel["mean_log_surfcond"].values[0]
+        std_dist_ff = std_dist_ff_shells
+        std_dist_surfcond = replacement_ecs_shells_gravel["std_log_surfcond"].values[0]
+        source = "ff_statistiek_porositeit_schelpen, ecs_statistiek_zg" # formation factor determined based on statistics porosity and ECs based on stats "zg"
         group = ""
         n = np.nan
-        dist_type = "norm"  # literature value in linear space
-    elif litho == "a": # for "antropogeen" use the generic (lithoclass-level) statistics of replacement_litho, including its dist_type
+        dist_type = "lognorm"
+    elif litho == "a": # for "antropogeen" use the generic (lithoclass-level) statistics of replacement_litho_a, including its dist_type
         generic = lookup_table.loc[
-            (lookup_table["LITHOKLASSE_CD"] == replacement_litho)
-            & (lookup_table["groepering_statistiek"] == replacement_litho)
+            (lookup_table["LITHOKLASSE_CD"] == replacement_litho_a)
+            & (lookup_table["groepering_statistiek"] == replacement_litho_a)
         ]
         if generic.empty:
             raise ValueError(
-                f"no row with the generic statistics of lithoclass '{replacement_litho}' "
-                f"(groepering_statistiek == '{replacement_litho}') to copy for 'a'"
+                f"no row with the generic statistics of lithoclass '{replacement_litho_a}' "
+                f"(groepering_statistiek == '{replacement_litho_a}') to copy for 'a'"
             )
         generic = generic.iloc[0]
         mean_dist_ff = generic["mean_dist_ff"]
@@ -595,6 +605,9 @@ for litho in lithoklasse_uit_literatuur:
 
 
 #%%
+# =============================================================================
+# 5. visuele aanpassingen
+# =============================================================================
 
 # verander volgorde van kolommen zodat deze beter leesbaar is in excel
 column_order = [
@@ -627,6 +640,50 @@ if LUT_VERSION == "v5":  # open water: F = 1 and ECs = 0, for every lithoclass (
 
 lookup_table_geotop = lookup_table.loc[(lookup_table["unit_nr"] == 0) | (lookup_table["unit_nr"] >= 1000)]
 lookup_table_regis = lookup_table.loc[(lookup_table["unit_nr"] > 0) & (lookup_table["unit_nr"] < 1000)]
+
+#%%
+# =============================================================================
+# Add open water
+# =============================================================================
+
+open_water = df_litho_naam.copy()
+
+open_water["unit_cd"] = "WATER"
+open_water["unit_nr"] = 8000
+open_water["facies"] = "overig"
+open_water["strat_short_name"] = "WATER"
+open_water["strat_match"] = "WATER"
+
+open_water["mean_dist_ff"] = 1.0
+open_water["std_dist_ff"] = 0.0
+open_water["mean_dist_surfcond"] = 0.0
+open_water["std_dist_surfcond"] = 0.0
+
+open_water["dist_type"] = "norm"
+open_water["statistiek_literatuur"] = "literatuur"
+open_water["groepering_statistiek"] = "water"
+open_water["n"] = np.nan
+
+# zelfde kolomvolgorde als lookup table
+open_water = open_water[column_order]
+
+# toevoegen aan zowel GeoTOP als REGIS
+lookup_table_geotop = pd.concat(
+    [lookup_table_geotop, open_water],
+    ignore_index=True
+)
+
+lookup_table_regis = pd.concat(
+    [lookup_table_regis, open_water],
+    ignore_index=True
+)
+
+
+
+#%%
+# =============================================================================
+# save
+# =============================================================================
 
 # lookup_table.to_csv(f"{path_monte_carlo}/look_up_table_ff_ECs.csv", index=False)
 # lookup_table_geotop.to_csv(f"{path_monte_carlo}/look_up_table_ff_ECs_geotop.csv", index=False)
