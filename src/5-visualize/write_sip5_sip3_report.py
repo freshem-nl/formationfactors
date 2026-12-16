@@ -1,10 +1,11 @@
 """Technical note: SIP5 (Revil 2016/2017) against SIP3 (2023) formation factor and surface conductivity.
 
 Covers near-duplicate SIP5 samples and measurement error, the salinity steps and sample preparation of both data sets
-(from the lab reports and papers in docs/), the raw in-phase conductivities at equal pore-water conductivity, and
-refits with varying fit types and with suspect salinity steps left out.
+(from the lab reports and papers in docs/), the raw in-phase conductivities at equal pore-water conductivity,
+refits with varying fit types and with suspect salinity steps left out, and the effect of geology (origin of the
+samples, NAWA / NAWO in Zeeland, smectite).
 
-Uses src/4-analyze/sip5_duplicates_measurement_error.py and src/4-analyze/sip5_refit_sip3_salinities.py. Writes
+Uses src/4-analyze/sip5_duplicates_measurement_error.py, sip5_refit_sip3_salinities.py and sip5_geology_cec.py. Writes
 reports/sip5_sip3_comparison/sip5_sip3_report.docx and the figures; --pdf also writes the PDF with Microsoft Word.
 
     python src/5-visualize/write_sip5_sip3_report.py [--pdf]
@@ -34,9 +35,11 @@ from style_colors import LITHO_COLOR, MARKER_EDGE  # noqa: E402
 
 dup = importlib.import_module("sip5_duplicates_measurement_error")
 ref = importlib.import_module("sip5_refit_sip3_salinities")
+geo = importlib.import_module("sip5_geology_cec")
 
 REP = ROOT / "reports" / "sip5_sip3_comparison"
 OUT = REP / "sip5_sip3_report.docx"
+FN_LAND = ROOT / "data" / "1-external" / "3dchloride" / "3dchloride_depthfreshbrack_mMSL_filtered.tif"
 LITHOS = ["k", "kz", "v", "zf", "zm"]
 LITHO_NAME = {"k": "clay", "kz": "sandy clay / clayey sand", "v": "peat", "zf": "fine sand", "zm": "medium sand",
               "z": "sand", "zg": "coarse sand"}
@@ -62,11 +65,18 @@ DOCS = {
              "samples for Deltares (docs/Report Revil final.docx), section 3.2.",
     "mail16": "Questions to and answers by A. Revil, October–December 2016 (docs/questions_revil.docx).",
     "wrr17": "Revil, A., et al. (2017). Complex conductivity of soils. Water Resources Research, "
-             "doi:10.1002/2017WR020655 (docs/Reviletal___2017___Water_Resources_Research.pdf), p. 10.",
+             "doi:10.1002/2017WR020655 (docs/Reviletal___2017___Water_Resources_Research.pdf), pp. 10–16.",
     "sl23": "Richard, J., Ghorbani, A., Revil, A., Vaudelet, P. (2023). Spectral induced polarization analysis of "
             "core samples, meeting of 12 July 2023 (docs/2023-07-12-RICHARD-et-al-DELTARES-V5.pdf), slides 3–5.",
     "geo24": "Induced polarization of clay-rich materials. 6. The case of soils and unconsolidated sediments. "
-             "Geophysics manuscript GEO-2024-0846, proof (docs/GEO-2024-0846_Proof_hi.pdf), pp. 16–18.",
+             "Geophysics manuscript GEO-2024-0846, proof (docs/GEO-2024-0846_Proof_hi.pdf), pp. 9–10, 14–18, Figures 8 and 12.",
+    "gji26": "Richard, J., et al. (2026). Induced polarization of soils and unconsolidated sediments. Geophysical "
+             "Journal International 245, doi:10.1093/gji/ggag067, pp. 7–8 and 18. Published version of [5].",
+    "grif25": "Griffioen, J., Felder, M., Molenaar, N., Spijker, J., Hoving, A. (2025). Sediment mineralogy and "
+              "geochemistry. In: Ten Veen, J.H., et al. (eds), Geology of the Netherlands, second edition, Amsterdam "
+              "University Press, pp. 517–520.",
+    "stib1869": "Breeuwsma, A. (1985). Kleimineralogische en chemische karakteristieken van zeeklei, rivierklei "
+                "en beekklei. Stichting voor Bodemkartering, rapport 1869, Wageningen (edepot.wur.nl/505708), pp. 13, 20, 23, 25–26.",
 }
 
 
@@ -236,6 +246,126 @@ def fig_pairs(d, path):
     plt.close(fig)
 
 
+REGION_COLOR = {"south-west": "#1c5cab", "rivers": "#7a7a7a", "west": "#2ca02c", "north": "#9467bd"}
+SIP5_COLOR = "#d62728"
+
+
+def fig_origin(g, path):
+    """Boreholes of SIP3 (per region) and SIP5; land area from the extent of the national chloride model."""
+    import rasterio
+    bh = g["boreholes"]
+    with rasterio.open(FN_LAND) as src:
+        a = src.read(1, masked=True)
+        land = np.where(np.ma.getmaskarray(a) | ~np.isfinite(a.filled(np.nan)), np.nan, 1.0)
+        e = [v / 1000 for v in (src.bounds.left, src.bounds.right, src.bounds.bottom, src.bounds.top)]
+    fig, axs = plt.subplots(1, 2, figsize=(11, 6), gridspec_kw={"width_ratios": [1, 1.15]})
+    for ax in axs:
+        ax.imshow(land, extent=e, cmap=matplotlib.colors.ListedColormap(["#e9e9e4"]), interpolation="nearest")
+        for reg, c in REGION_COLOR.items():
+            q = bh[~bh["sip5"] & (bh["region"] == reg)]
+            for naw, mk in [(True, "o"), (False, "^")]:
+                w = q[(q["n_naw"] > 0) == naw]
+                ax.scatter(w["x"] / 1000, w["y"] / 1000, s=34, marker=mk, color=c, edgecolor="white", lw=0.6, zorder=3)
+        q = bh[bh["sip5"]]
+        ax.scatter(q["x"] / 1000, q["y"] / 1000, s=40, marker="s", color=SIP5_COLOR, edgecolor="white", lw=0.6, zorder=4)
+        ax.set_aspect("equal")
+        ax.set_xlabel("x RD (km)")
+    axs[0].set_xlim(0, 285)
+    axs[0].set_ylim(300, 625)
+    axs[1].set_xlim(12, 95)
+    axs[1].set_ylim(372, 432)
+    axs[0].add_patch(plt.Rectangle((12, 372), 83, 60, fill=False, ec="k", lw=0.8))
+    axs[0].set_ylabel("y RD (km)")
+    for r_ in bh[~bh["sip5"] & (bh["region"] == "south-west") & (bh["n_naw"] > 0)].itertuples():
+        lab_ = {"B48E1945": "Sluis de Piet", "B48E1944": "Vliegveld"}.get(r_.borehole, r_.place)
+        if r_.borehole == "B48E1946":
+            continue
+        axs[1].annotate(lab_, (r_.x / 1000, r_.y / 1000), xytext=(6, -10 if lab_ == "Vliegveld" else 5),
+                        textcoords="offset points", fontsize=8)
+    h = [plt.Line2D([], [], marker="s", ls="", color=SIP5_COLOR, label="SIP5")]
+    h += [plt.Line2D([], [], marker="o", ls="", color=c, label=f"SIP3 {reg}") for reg, c in REGION_COLOR.items()]
+    h += [plt.Line2D([], [], marker="o", ls="", color="#333333", label="with NAWA/NAWO samples"),
+          plt.Line2D([], [], marker="^", ls="", color="#333333", label="without")]
+    fig.legend(handles=h, loc="lower center", ncol=7, fontsize=8, frameon=False)
+    fig.tight_layout(rect=(0, 0.05, 1, 1))
+    fig.savefig(path, dpi=200)
+    plt.close(fig)
+
+
+def fig_geology(g, path):
+    """ECs of the NAWA and NAWO samples per lithoclass and origin."""
+    naw = g["naw"]
+    src = [("SIP3 north", REGION_COLOR["north"]), ("SIP3 west", REGION_COLOR["west"]),
+           ("SIP3 south-west", REGION_COLOR["south-west"]), ("SIP5 Walcheren", SIP5_COLOR)]
+    rng = np.random.default_rng(2)
+    fig, ax = plt.subplots(figsize=(9, 4.4))
+    for i, li in enumerate(["k", "kz", "zf", "zm"]):
+        for j, (name, c) in enumerate(src):
+            d = naw[(naw["litho"] == li) & (naw["source"] == name)]
+            v = d["ECs"].dropna()
+            if v.empty:
+                continue
+            x = i + (j - 1.5) * 0.2
+            for unit, fc in [("NAWA", c), ("NAWO", "white")]:
+                q = d.loc[(d["strat"] == unit) & d["ECs"].notna(), "ECs"]
+                ax.scatter(x + rng.uniform(-0.045, 0.045, len(q)), q, s=22, facecolor=fc, edgecolor=c, lw=1.1, zorder=3)
+            ax.plot([x - 0.08, x + 0.08], [ref.gm(v)] * 2, color="k", lw=2, zorder=4)
+    ax.set_yscale("log")
+    ax.set_xticks(range(4))
+    ax.set_xticklabels([f"{li} ({LITHO_NAME[li]})" for li in ["k", "kz", "zf", "zm"]], fontsize=9)
+    ax.set_ylabel("published ECs (S/m)")
+    h = [plt.Line2D([], [], marker="o", ls="", color=c, label=n) for n, c in src]
+    h += [plt.Line2D([], [], marker="o", ls="", mfc="white", mec="#333333", label="open: NAWO, filled: NAWA"),
+          plt.Line2D([], [], color="k", lw=2, label="geometric mean")]
+    fig.legend(handles=h, loc="lower center", ncol=6, fontsize=8, frameon=False)
+    _style(ax)
+    fig.tight_layout(rect=(0, 0.06, 1, 1))
+    fig.savefig(path, dpi=200)
+    plt.close(fig)
+
+
+def fig_cec(g, path):
+    """CEC distributions of both data sets and the SIP5 ECs against the ECs expected from the CEC."""
+    c5, c3 = g["cec5"], g["cec3"]
+    rng = np.random.default_rng(3)
+    fig, axs = plt.subplots(1, 2, figsize=(11, 4.5), gridspec_kw={"width_ratios": [1, 1.1]})
+    ax = axs[0]
+    rows = [("SIP5 sand", c5.loc[c5["group"] == "sand", "cec"], SIP5_COLOR),
+            ("SIP3 coarse sand", c3.loc[c3["group"] == "coarse sand", "cec"], "#7a7a7a"),
+            ("SIP3 fine sand", c3.loc[c3["group"] == "fine sand", "cec"], "#7a7a7a"),
+            ("SIP5 clay-rich (k, kz)", c5.loc[c5["group"] == "clay-rich", "cec"], SIP5_COLOR),
+            ("SIP3 clay-rich", c3.loc[c3["group"] == "clay-rich", "cec"], "#7a7a7a")]
+    for y, (_, v, c) in enumerate(rows):
+        ax.scatter(v, y + rng.uniform(-0.2, 0.2, len(v)), s=13, color=c, alpha=0.55, lw=0)
+        ax.plot([v.median()] * 2, [y - 0.32, y + 0.32], color="k", lw=2)
+    ax.set_yticks(range(len(rows)))
+    ax.set_yticklabels([f"{n} (n = {len(v)})" for n, v, _ in rows], fontsize=8.5)
+    ax.set_xscale("log")
+    ax.set_xlabel("CEC (meq/100 g); bar: median")
+    ax.axvspan(80, 120, color="#f3dcdc", lw=0, zorder=0)
+    ax.text(98, 4.45, "pure\nsmectite", ha="center", va="top", fontsize=7.5)
+    ax.set_ylim(-0.6, 4.6)
+    _style(ax)
+    ax = axs[1]
+    for li in ["k", "kz", "z", "zf", "zm"]:
+        q = c5[c5["litho"] == li]
+        ax.scatter(q["ECs_cec"], q["ECs"], s=32, color=LITHO_COLOR[li], edgecolor=MARKER_EDGE, lw=0.6, label=li, zorder=3)
+    x = np.array([1e-3, 1])
+    ax.plot(x, x, "--", color="#555555", lw=0.9)
+    ax.text(0.2, 0.15, "1 : 1", fontsize=8, color="#555555")
+    ax.set_xscale("log")
+    ax.set_yscale("log")
+    ax.set_xlim(1.2e-3, 1)
+    ax.set_ylim(1.2e-3, 1)
+    ax.set_xlabel("ECs expected from the measured CEC (S/m)")
+    ax.set_ylabel("published SIP5 ECs (S/m)")
+    ax.legend(title="SIP5 lithoclass", fontsize=8, frameon=False, loc="lower right")
+    _style(ax)
+    fig.tight_layout()
+    fig.savefig(path, dpi=200)
+    plt.close(fig)
+
+
 # ---------------------------------------------------------------------
 # report
 # ---------------------------------------------------------------------
@@ -245,7 +375,7 @@ def val(summary, data, s, fit, li, col):
     return q[col].iloc[0] if len(q) else np.nan
 
 
-def build(d, r, figs):
+def build(d, r, gd, figs):
     R = Report()
     S = r["summary"]
     bulk = r["bulk"]
@@ -262,6 +392,17 @@ def build(d, r, figs):
 
     def F(data, s, fit, li):
         return val(S, data, s, fit, li, "F_gm")
+
+    M = gd["matched"].set_index(["litho", "match"])
+    mod = gd["models"]
+    c5 = gd["cec5"]
+    med5 = c5.groupby("litho")[["cec", "ECs", "ECs_cec", "cec_needed", "mn_paper"]].median()
+    gmed = {("SIP5", k): v for k, v in c5.groupby("group")["cec"].median().items()}
+    gmed.update({("SIP3", k): v for k, v in gd["cec3"].groupby("group")["cec"].median().items()})
+
+    def ci(k):
+        v = mod[k]
+        return f"{v[0]:.1f} (95 % interval {v[1]:.1f}–{v[2]:.1f})"
 
     # --- title -------------------------------------------------------------------------------
     t = R.doc.add_paragraph()
@@ -309,8 +450,19 @@ def build(d, r, figs):
          "0.031 S/m by diffusion only, and the later steps had 2–6 weeks; SIP3 went upward only, with 4 weeks per "
          "step, and its lowest step is the measured water in equilibrium with the sample. Residual salt explains the "
          "high SIP5 conductivity at low salinity (interpretation, not stated by the lab)."],
+        [("Geology: ", "b"), "explains part of the gap, not most of it. SIP5 comes only from Walcheren, mainly from "
+         "the marine NAWA and NAWO, whereas SIP3 covers the west and north of the Netherlands and all environments. "
+         "Within NAWA and NAWO, with lithoclass, unit and region accounted for, SIP5 ECs is still "
+         f"{ci('ECs:set5')} times SIP3, and the SIP3 samples from Zeeland and surroundings are not higher than those "
+         "from elsewhere."],
+        [("Smectite: ", "b"), "does not explain it. There is no mineralogical analysis of either data set, but the "
+         f"cation exchange capacity (CEC) is similar (clay-rich samples: median {gmed[('SIP5', 'clay-rich')]:.0f} meq/100 g "
+         f"in SIP5, about {gmed[('SIP3', 'clay-rich')]:.0f} in SIP3), and the CEC measured on the SIP5 samples accounts "
+         f"for only {med5.loc['zm', 'ECs_cec']:.3f}–{med5.loc['k', 'ECs_cec']:.3f} S/m, which is the SIP3 level. The literature "
+         "describes the clay along the Dutch coast as uniform, without a separate source for Zeeland."],
         [("Advice: ", "b"), "do not use SIP5 ECs. Use SIP5 for F only, refitted on 1.04–14.0 S/m, or leave SIP5 "
-         "out; exclude B48B9742 2.6 m. Ask the lab the questions in section 7."],
+         "out; exclude B48B9742 2.6 m. For ECs in Zeeland use the SIP3 values of marine deposits. Ask the lab the "
+         "questions in section 8."],
     ])
     R.page_break()
     R.p(("Contents", "b"), size=13)
@@ -321,15 +473,17 @@ def build(d, r, figs):
     R.h("1  Introduction")
     R.p("The look-up tables of formation factor F and surface conductivity ECs used by hem2chloride are based on the "
         "SIP3 lab measurements of the 2023 sampling campaign (three salinities, Revil and co-workers, lab table "
-        "20260304_tbl20_WPchloride_FFdata.xlsx). Where a sample has no SIP3 result, the SIP5 result is used: these are "
+        "20261113_tbl20_WPchloride_FFdata.xlsx). Where a sample has no SIP3 result, the SIP5 result is used: these are "
         "72 samples from 9 boreholes in Zeeland measured by Revil in 2016 (data_sampling_surface_conductance_"
         "results2JD.xlsx). The look-up table report already noted that SIP5 ECs is 3 to 67 times SIP3 ECs in the "
-        "same lithoclass and facies. This note examines three questions:")
+        "same lithoclass and facies. This note examines four questions:")
     R.bullets(["Are SIP5 samples so close in location and geology that they are duplicates, and is the measurement "
                "error large compared with the spread of the data set? (section 2)",
                "How do the lab procedures of SIP5 and SIP3 differ? (section 3)",
                "Do the raw SIP5 conductivities differ from SIP3, and how much do the fit type and the choice of "
-               "salinity steps change F and ECs? (sections 4 and 5)"])
+               "salinity steps change F and ECs? (sections 4 and 5)",
+               "Can geology explain the gap: the origin of the samples, the NAWA and NAWO deposits of Zeeland, or their "
+               "smectite content? (section 6)"])
     R.p("All statistics are in ln-space and use the samples of the look-up table scripts (grouping_explorer.lab."
         "samples, default options: disturbed and unpaired in-situ samples, SIP5 where SIP3 ECs is missing, ECs at "
         "the 10⁻⁴ S/m floor treated as missing). Geometric means are reported. Lithoclasses: k clay, kz sandy clay "
@@ -393,7 +547,7 @@ def build(d, r, figs):
 
     # --- 3 methods ---------------------------------------------------------------------------
     R.h("3  Lab procedures of SIP5 and SIP3")
-    R.p("Table 4 compares the procedures as described in the lab documents. Sources are listed in section 8; "
+    R.p("Table 4 compares the procedures as described in the lab documents. Sources are listed in section 9; "
         "statements are paraphrased.")
     R.table(["", "SIP5 (measured 2016)", "SIP3 (measured 2023)"], [
         ["First saturation", "Dried, vacuum-saturated with degassed NaCl brine, about 15 samples per container. "
@@ -414,7 +568,7 @@ def build(d, r, figs):
         ["Fit", "Linear model σ′ = σw/F + σs [1]", "Same model, fitted in log-log space [5]"],
         ["σ′", "In-phase at 1 Hz, 25 °C (2 %/°C) [1]", "In-phase at 1 Hz, 25 °C [5]"],
         ["Cell constant", "16.5 m⁻¹ [1]", "8.6 m⁻¹ [5]"],
-    ], "Lab procedures. Numbers in brackets refer to the sources in section 8.", widths=[2.6, 7.0, 6.8], size=8,
+    ], "Lab procedures. Numbers in brackets refer to the sources in section 9.", widths=[2.6, 7.0, 6.8], size=8,
         align="lll")
     R.p("Frequency, temperature correction and electrical model are the same, so they cannot explain the gap. The "
         "differences are the downward step to the lowest SIP5 salinity, the shorter equilibration of the SIP5 "
@@ -502,8 +656,7 @@ def build(d, r, figs):
          f"against {F('SIP5', 'no_low', 'log', 'zm'):.1f} without the low steps): the log fit lets the low steps, which "
          "lie above the line through the other steps, pull the curve."],
         [f"Without the low steps SIP5 F hardly depends on the fit (within about {100 * f_spread:.0f} %). It is "
-         f"{f_text}. The SIP5 boreholes are mostly in marine Holocene deposits (NAWA, NAWO) in Zeeland, so part of "
-         "this may be geology rather than method."],
+         f"{f_text}. Section 6 compares F within the same deposits."],
         [f"The published SIP5 values are best reproduced by a linear fit of the steps closest to SIP3 (median ratio "
          f"F {ag.loc[('sip3like', 'lin'), 'F_ratio_median']:.2f}, ECs {ag.loc[('sip3like', 'lin'), 'ECs_ratio_median']:.2f}) "
          "or of all six steps; no variant reproduces them exactly, so the published fit is not documented."],
@@ -529,8 +682,155 @@ def build(d, r, figs):
             rows, "SIP3 sand per salinity set: geometric means of the published values and of the fit without the "
                   "lowest step.", widths=[1.4, 2.6, 1.0, 2.6, 2.2, 3.2, 2.8], size=8.5)
 
-    # --- 6 conclusions ------------------------------------------------------------------------
-    R.h("6  Conclusions and recommendations")
+    # --- 6 geology ----------------------------------------------------------------------------
+    R.h("6  Geology and smectite")
+    R.h("6.1  Where the samples come from", 2)
+    o = gd["origin"]
+    near = np.sort(gd["nearest_naw_m"]) / 1000
+    R.p("All SIP5 samples come from nine hand-drilled boreholes on Walcheren, at most 8.5 m deep. The SIP3 samples come "
+        f"from {int(o['boreholes'].sum())} boreholes in the west and north of the Netherlands, from the surface to "
+        f"{o['max_depth'].max():.0f} m, in deposits from recent to late Oligocene age (Figure 6, Table 10). The "
+        f"lithoclass averages of SIP3 therefore mix environments that SIP5 does not have: only {int(o['n_naw'].sum())} "
+        f"of {int(o['n'].sum())} SIP3 samples are NAWA or NAWO (Walcheren and Wormer Members of the Naaldwijk "
+        f"Formation), against {int(gd['samples'].loc[gd['samples'].sip5, 'strat'].isin(geo.UNITS).sum())} of 72 in SIP5. "
+        f"SIP3 does have {int(o.loc['south-west', 'n_naw'])} NAWA and NAWO samples in the south-west: at Sluis de Piet and "
+        f"Vliegveld, {near[0]:.0f}–{near[-1]:.0f} km from the SIP5 boreholes, and at Ouddorp and Dinteloord.")
+    R.figure(figs["origin"], "Origin of the SIP3 and SIP5 samples; right: the south-west. Grey: land area covered by the "
+             "national chloride model.", width=16)
+    name = {"south-west": "South-west (Zeeland, Goeree, west Brabant)", "rivers": "River area",
+            "west": "West (Holland, Texel, Gooi)", "north": "North (Friesland, Groningen, Drenthe)"}
+    rows = [[name[i], str(int(q.boreholes)), str(int(q.n)), fmt(q.max_depth, 0), str(int(q.n_marine)), str(int(q.n_naw))]
+            for i, q in zip(o.index, o.itertuples())]
+    s5 = gd["samples"][gd["samples"]["sip5"]]
+    rows.append([("SIP5: Walcheren",), str(s5["borehole"].nunique()), str(len(s5)), fmt(s5["depth"].max(), 0),
+                 str(int((s5["facies"] == "marien").sum())), str(int(s5["strat"].isin(geo.UNITS).sum()))])
+    R.table(["Region", "Boreholes", "Samples", "Deepest sample (m)", "Marine", "NAWA + NAWO"], rows,
+            "Origin of the SIP3 samples per region, and SIP5.", widths=[6.2, 1.9, 1.8, 2.6, 1.6, 2.3], size=8.5)
+
+    R.h("6.2  Is NAWA and NAWO in Zeeland different?", 2)
+    R.p("Geology matters for ECs: within SIP3, marine deposits have a higher ECs than the lithoclass as a whole "
+        f"(medium sand {M.loc[('zm', 'marine'), 'E3']:.3f} against {M.loc[('zm', 'lithoclass'), 'E3']:.3f} S/m). A fair "
+        "comparison must therefore use the same deposits. Table 11 narrows the SIP3 selection step by step; Figure 7 "
+        "shows the NAWA and NAWO samples per region.")
+    R.figure(figs["geology"], "Published ECs of the NAWA and NAWO samples per lithoclass and origin.", width=15.5)
+    rows = []
+    for li in main4:
+        for m in ["lithoclass", "marine", "NAWA + NAWO", "NAWA + NAWO, south-west"]:
+            q = M.loc[(li, m)]
+            rows.append([li if m == "lithoclass" else "", m, f"{int(q.n5)} / {int(q.n3)}", fmt(q.E5, 2), fmt(q.E3, 3),
+                         fmt(q.ratio, 1), f"{q.F5:.1f} / {q.F3:.1f}"])
+    R.table(["Litho", "Selection (both data sets)", "n SIP5 / SIP3", "ECs SIP5", "ECs SIP3", "Ratio", "F SIP5 / SIP3"], rows,
+            "Geometric mean ECs (S/m) and F with increasingly similar geology. n counts samples with ECs above the floor.",
+            widths=[1.2, 4.8, 2.4, 1.9, 1.9, 1.5, 2.7], size=8, align="llrrrrr")
+    mar = [M.loc[(li, "marine"), "ratio"] for li in main4]
+    allr = [M.loc[(li, "lithoclass"), "ratio"] for li in main4]
+    b1 = [M.loc[(li, "NAWA + NAWO"), "b1_5"] / M.loc[(li, "NAWA + NAWO"), "b1_3"] for li in main4]
+    R.bullets([
+        [("Part of the gap is geology. ", "b"), f"Comparing marine deposits only lowers the ratio from "
+         f"{min(allr):.0f}–{max(allr):.0f} to {min(mar):.0f}–{max(mar):.0f}, most of all in medium sand, where SIP3 is "
+         "dominated by aeolian and fluvial samples."],
+        [("Zeeland is not special in SIP3. ", "b"), "In a mixed model of the NAWA and NAWO samples (lithoclass, unit, "
+         "region, data set, random borehole effect; "
+         f"n = {mod['ECs:n']}), ECs outside the south-west is {ci('ECs:elsewhere')} times that in the south-west, so no "
+         f"regional difference is detected. SIP5 is {ci('ECs:set5')} times SIP3 in the same model."],
+        [("The same unit, lithoclass and region still differ. ", "b"), "The ECs of medium sand in the south-west is at most "
+         f"{M.loc[('zm', 'NAWA + NAWO, south-west'), 'E3_max']:.2f} S/m in SIP3 and at least "
+         f"{M.loc[('zm', 'NAWA + NAWO, south-west'), 'E5_min']:.2f} S/m in SIP5. For clay the ranges do not overlap "
+         f"either (at most {M.loc[('k', 'NAWA + NAWO, south-west'), 'E3_max']:.2f} against at least "
+         f"{M.loc[('k', 'NAWA + NAWO, south-west'), 'E5_min']:.2f} S/m)."],
+        [("NAWO is somewhat higher than NAWA ", "b"), f"({ci('ECs:nawo')} times, both data sets), which is small next to "
+         "the difference between the data sets."],
+        [("The raw data show the same. ", "b"), f"At about 1 S/m, σ′ of the SIP5 NAWA and NAWO samples is "
+         f"{min(b1):.1f}–{max(b1):.1f} times that of SIP3 in the same units."],
+        [("F is also higher in SIP5 ", "b"), f"within the same units: {ci('F:set5')} times, with the published values."],
+    ])
+    R.p("The limitation is the number of SIP3 samples in the south-west: "
+        f"{int(o.loc['south-west', 'n_naw'])} in 5 boreholes, with one sandy clay sample (Sluis de Piet, "
+        f"{M.loc[('kz', 'NAWA + NAWO, south-west'), 'E3']:.2f} S/m), which is the only one within the SIP5 range. A regional "
+        "difference of up to about a factor 2 cannot be excluded; a factor 4–5 can.")
+
+    R.h("6.3  What is known about smectite", 2)
+    R.p("Neither data set has a mineralogical analysis (XRD). The 2017 paper calls the Walcheren samples \"very rich in "
+        "smectite\" [3, p. 15], but infers this from the CEC: extrapolating CEC against clay content to 100 % clay gives "
+        "about 100 meq/100 g, close to pure smectite. The authors note that humus also affects this relation, and the "
+        "clay content was at most about 25 %. What determines the surface conductivity is the CEC of the whole sample, "
+        "whichever mineral supplies it, and that was measured for both data sets with the same method (cobalt hexamine):")
+    R.bullets([
+        "SIP5: one value per sample in Table 1 of the 2017 paper [3].",
+        "SIP3: measured [5, pp. 15–16], but not included in the lab table we received. The manuscript only shows the values "
+        "per lithology group (its Figure 8), without sample names; the published version [6] "
+        "lists 27 mostly organic-rich samples by name. The group values were read from that figure here, so medians are "
+        "approximate and cover all deposits, not only marine ones.",
+    ])
+    R.figure(figs["cec"], "Left: CEC of the SIP5 samples (Table 1 of [3]) and the SIP3 samples (read from Figure 8 of [5]). "
+             "Right: published SIP5 ECs against the ECs expected from the CEC of the same sample.", width=16.2)
+    R.p(f"The CEC of the two data sets is similar: clay-rich samples have a median of {gmed[('SIP5', 'clay-rich')]:.0f} "
+        f"meq/100 g in SIP5 and about {gmed[('SIP3', 'clay-rich')]:.0f} in SIP3, sand {gmed[('SIP5', 'sand')]:.1f} in SIP5 and "
+        f"about {gmed[('SIP3', 'coarse sand')]:.1f} (coarse) to {gmed[('SIP3', 'fine sand')]:.1f} (fine) in SIP3. The SIP5 "
+        "samples are thus not exceptionally rich in smectite compared with SIP3.")
+
+    R.h("6.4  How much surface conductivity can the smectite give?", 2)
+    R.p("The lab's own model links surface conductivity to CEC: ECs = B ρg CEC / (F φ), with B = 3.1·10⁻⁹ m² s⁻¹ V⁻¹ for "
+        "sodium at 25 °C [5, pp. 9–10]. The SIP3 samples follow this relation on average, with large scatter "
+        "(B = 3·10⁻⁹, r² = 0.40; [5], Figure 12). Table 12 applies it to the SIP5 samples with their own CEC, F and "
+        "porosity (grain density 2650 kg/m³; peat left out).")
+    rows = [[li, str(int((c5["litho"] == li).sum())), fmt(med5.loc[li, "cec"], 1), fmt(med5.loc[li, "ECs"], 2),
+             fmt(med5.loc[li, "ECs_cec"], 3), fmt(ecs("SIP3", "published", "published", li), 3),
+             fmt(med5.loc[li, "cec_needed"], 0)] for li in main4]
+    R.table(["Litho", "n", "CEC SIP5 (meq/100 g)", "ECs SIP5 published", "ECs expected from CEC", "ECs SIP3 (Table 7)",
+             "CEC needed (meq/100 g)"], rows, "SIP5 ECs (S/m) against the ECs expected from the measured CEC (medians; SIP3: "
+            "geometric mean).", widths=[1.2, 1.0, 2.9, 2.7, 3.1, 2.6, 2.9], size=8.5)
+    nd = [med5.loc[li, "cec_needed"] for li in main4]
+    rt = [med5.loc[li, "ECs"] / med5.loc[li, "ECs_cec"] for li in main4]
+    R.bullets([
+        f"The measured CEC accounts for {med5.loc['zm', 'ECs_cec']:.3f}–{med5.loc['k', 'ECs_cec']:.3f} S/m. That is close to "
+        f"the SIP3 values in clay and sandy clay and somewhat below them in sand, but {min(rt):.0f}–{max(rt):.0f} times "
+        "lower than the published SIP5 values.",
+        f"To reach the published ECs the whole sample, sand included, would need a CEC of {min(nd):.0f}–{max(nd):.0f} "
+        "meq/100 g, that of pure smectite.",
+        f"SIP5 ECs hardly follows the CEC: the CEC varies {gd['corr']['cec_range'][1] / gd['corr']['cec_range'][0]:.0f}-fold "
+        "(one outlier of 90 meq/100 g aside), but ECs rises only with the power "
+        f"{gd['corr']['slope']:.2f} of CEC/(F φ), where the model predicts 1. Sand with almost no clay still has an ECs of "
+        "about 0.2 S/m.",
+    ])
+    nreg = gd["regional"].set_index(["litho", "source"])
+    R.p("The polarisation points the same way. The normalised chargeability Mn scales with the CEC and does not depend on "
+        "the intercept of the conductivity fit. Its median in SIP5 "
+        f"(k {med5.loc['k', 'mn_paper']:.4f}, zm {med5.loc['zm', 'mn_paper']:.4f} S/m [3]) is similar to that of the SIP3 "
+        f"NAWA and NAWO samples in the west (k {nreg.loc[('k', 'SIP3 west'), 'Mn']:.4f}, zm "
+        f"{nreg.loc[('zm', 'SIP3 west'), 'Mn']:.4f} S/m), although the frequency range and salinity differ. Within SIP3, Mn "
+        f"outside the south-west is {ci('Mn:elsewhere')} times that in the south-west, so there is no sign of more smectite in "
+        "Zeeland.")
+    R.p(("Interpretation. ", "b"), "A roughly constant excess of about 0.2–0.4 S/m, independent of the clay content, is "
+        "what one would expect from additional salt in the pore water or another offset of the measurement, not from a "
+        "clay mineral. This supports the explanation of section 4, but does not prove it.")
+
+    R.h("6.5  Does the clay of Zeeland have another origin?", 2)
+    R.p("Published clay mineralogy gives no reason to expect more smectite in Zeeland than in the other marine deposits:")
+    R.bullets([
+        [("Uniform coast. ", "b"), "According to the review of Griffioen et al. [7, pp. 519–520], the mineral composition along "
+         "the entire Dutch coast is highly uniform, without significant differences between the muds of the Wadden Sea, the "
+         "Eastern and Western Scheldt and the North Sea floor."],
+        [("Shared source. ", "b"), "More of this mud comes from the English Channel than from the Rhine and Meuse [7, p. 520; 8, "
+         "pp. 25–26]. The Scheldt may contribute in Zeeland [8], but the clay of the marine part of its estuary is identical to that of "
+         "the mudflats along the Belgian coast [7]."],
+        [("Smectite content. ", "b"), "Breeuwsma (1985) [8, p. 20] gives 30–40 % smectite and 30–40 % "
+         "illite in the clay fraction of salt-water sea clay. The table prints these values once, on the line of Friesland and "
+         "Groningen, and leaves the lines of South Holland, West-Friesland and Zeeland empty; we read them as common to all four. "
+         "Ten samples were from Zeeland [8, p. 13]."],
+        [("CEC of the clay fraction. ", "b"), "The same report gives 45–50 meq/100 g for all sea clays [8, p. 23], about half the 100 "
+         "meq/100 g that the 2017 paper obtained by extrapolation. The Walcheren clay fraction is then not nearly pure smectite. "
+         "Humus, and the fine silt that also carries some CEC (7–12 meq/100 g for 2–16 µm [8]), can explain the difference "
+         "(our interpretation)."],
+        [("Where smectite does differ. ", "b"), "Brook clays in the east (50–80 %) and young Rhine clays (10–20 %) deviate from sea clay "
+         "[8, p. 20]. The Kreekrak Formation, deposited by the Scheldt, is also dominated by smectite [7, p. 517], but none of the SIP5 "
+         "samples is from that unit."],
+    ])
+    R.p("These sources describe other samples than SIP5 and SIP3, and mostly the clay fraction of surface deposits. They support the "
+        "conclusion from the CEC, but do not replace an analysis of the samples themselves.")
+
+    # --- 7 conclusions ------------------------------------------------------------------------
+    R.h("7  Conclusions and recommendations")
     R.bullets([
         [("Duplicates are a minor issue. ", "b"), "Adjacent SIP5 samples differ in ECs as much as repeats, but "
          "measurement error is small against the spread within a lithoclass. Averaging them changes group ECs by "
@@ -539,13 +839,19 @@ def build(d, r, figs):
         [("SIP5 ECs is not comparable with SIP3. ", "b"), "The gap is in the raw conductivities at low and "
          "intermediate salinity, and survives every choice of fit and salinity steps. The likely cause is the "
          "procedure: a downward step to 0.031 S/m by diffusion and shorter equilibration."],
+        [("Geology and smectite do not explain the gap. ", "b"), "Marine deposits do have a higher ECs than other "
+         f"deposits, but within the same units SIP5 is still {ci('ECs:set5')} times SIP3, and its measured CEC accounts for a "
+         "surface conductivity at the level of SIP3. The literature does not indicate a different clay origin for Zeeland."],
+        [("Use SIP3 values of marine deposits for ECs in Zeeland. ", "b"), "SIP3 gives "
+         + ", ".join(f"{li} {M.loc[(li, 'marine'), 'E3']:.3f}" for li in main4) + " S/m for marine deposits. These are higher "
+         "than the lithoclass averages, so the distinction by facies in the look-up table is needed."],
         [("Use SIP5 for F only, or not at all. ", "b"), "Refit F on 1.04–14.0 S/m (log and linear fits agree within "
          "5 %), and use SIP3 or the lithoclass statistic for ECs; or run the Monte Carlo with SIP3-only tables "
          "as well."],
         [("Check SIP3 sand. ", "b"), "SIP3 ECs of medium and coarse sand comes mostly from the 0.03–1 S/m steps, and "
          "SIP3 ECs in general rests on the lowest step; consider this when interpreting the very low sand ECs."],
     ])
-    R.h("7  Questions for the lab")
+    R.h("8  Questions for the lab")
     R.bullets(["Was 0.526 S/m indeed the first SIP5 saturation, followed by a downward step to 0.031 S/m (the 2017 "
                "paper says the lowest salinity came first)?",
                "How long was each SIP5 step equilibrated, and are the repeated spectra used to check equilibrium "
@@ -553,19 +859,24 @@ def build(d, r, figs):
                "Which steps and which fit produced the published SIP5 F and ECs?",
                "Were the 2023 SIP3 samples first saturated with distilled water (slides) or with 0.1 S/m NaCl "
                "(manuscript), and is the first σw the water measured in equilibrium with the samples?",
+               "Can we receive the CEC and porosity of each SIP3 sample? That allows the test of section 6.4 for both data "
+               "sets and a direct comparison of NAWA and NAWO.",
+               "Are there XRD analyses of SIP5 or SIP3 samples, or can a few clay samples from Walcheren and elsewhere be "
+               "analysed?",
                "Can a few SIP5 samples (clay and sand) be remeasured with the SIP3 protocol?"])
 
     # --- 8 sources ----------------------------------------------------------------------------
-    R.h("8  Sources, scripts and outputs")
-    R.bullets([f"[{i}] {DOCS[k]}" for i, k in enumerate(["rep16", "mail16", "wrr17", "sl23", "geo24"], start=1)],
+    R.h("9  Sources, scripts and outputs")
+    R.bullets([f"[{i}] {DOCS[k]}" for i, k in enumerate(["rep16", "mail16", "wrr17", "sl23", "geo24", "gji26", "grif25", "stib1869"], start=1)],
               style="List Bullet")
     R.table(["Item", "Location"], [
         ["Duplicates and measurement error", "src/4-analyze/sip5_duplicates_measurement_error.py → "
          "data/4-output/sip5_duplicates/"],
         ["Refits and raw comparison", "src/4-analyze/sip5_refit_sip3_salinities.py → data/4-output/sip5_refit/"],
+        ["Geology and CEC", "src/4-analyze/sip5_geology_cec.py → data/4-output/sip5_geology/"],
         ["This report", "src/5-visualize/write_sip5_sip3_report.py → reports/sip5_sip3_comparison/"],
         ["Raw SIP5 data", "data/1-external/revil/data/<code>.txt"],
-        ["Lab table", "data/1-external/revil/20260304_tbl20_WPchloride_FFdata.xlsx"],
+        ["Lab table", "data/1-external/20261113_tbl20_WPchloride_FFdata.xlsx"],
     ], "Scripts and outputs (repository formationfactors).", widths=[4.6, 11.8], size=8.5, align="ll")
     return R
 
@@ -594,13 +905,17 @@ def main():
     REP.mkdir(parents=True, exist_ok=True)
     d = dup.compute()
     r = ref.compute()
-    figs = {k: REP / f"fig_{k}.png" for k in ["pairs", "raw", "ratio", "examples", "variants"]}
+    g = geo.compute()
+    figs = {k: REP / f"fig_{k}.png" for k in ["pairs", "raw", "ratio", "examples", "variants", "origin", "geology", "cec"]}
     fig_pairs(d, figs["pairs"])
     fig_raw(r["points"], figs["raw"])
     fig_ratio(r["bulk"], figs["ratio"])
     fig_examples(pick_examples(r["s5"], r["fits"]), figs["examples"])
     fig_variants(r["summary"], figs["variants"])
-    R = build(d, r, figs)
+    fig_origin(g, figs["origin"])
+    fig_geology(g, figs["geology"])
+    fig_cec(g, figs["cec"])
+    R = build(d, r, g, figs)
     R.save(OUT)
     print(f"written {OUT}")
     if a.pdf:
