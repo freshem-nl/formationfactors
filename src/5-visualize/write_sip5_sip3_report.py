@@ -1063,10 +1063,35 @@ def build(d, r, gd, pd_, figs):
          f"an F about {100 * (1 - a_s):.0f} % lower (m = 1.7), but SIP5 F is {100 * (pm['F sand']['ratio'] - 1):.0f} % higher. The SIP5 m "
          f"of {pl.loc[('zm', True), 'm']:.1f} in medium sand is also high next to {pl.loc[('zm', False), 'm']:.1f} in SIP3."],
     ])
-    R.p(("Interpretation. ", "b"), "A high F together with a high ECs is what a flattened relation between σ′ and σw gives: too much "
+    rF, p3, p5 = pm["F sand"]["ratio"], pl.loc[("zm", False), "phi"], pl.loc[("zm", True), "phi"]
+    sat = rF ** -0.5                                                    # F ~ S^-2 for a partly saturated sample
+    p_dense = p3 * rF ** (-1 / 1.7)
+    p_air = p3 + (1 - sat) * p3 / (por.RHO_G - 1)                       # apparent porosity with the SIP5 method
+    empty = 1 - (por.RHO_G - (por.RHO_G - 1) * p5) / (por.RHO_G - (por.RHO_G - 1) * p3)
+    R.p(("Can packing or sample handling explain the higher F? ", "b"), "At least partly, but not the higher ECs. The estimates below are "
+        f"for sand, where F is {rF:.1f} times higher, and compare the median porosity of medium sand, {p5:.2f} in SIP5 and {p3:.2f} in SIP3:")
+    R.bullets([
+        [("Denser packing: no. ", "b"), f"It would need a porosity of about {p_dense:.2f} (m = 1.7), whereas SIP5 reports a higher one."],
+        [("Trapped air: possible. ", "b"), f"Air in about {100 * (1 - sat):.0f} % of the pore space gives this F (saturation exponent 2, assumed). It "
+         f"also makes the sample lighter, so that the SIP5 method would give a porosity of about {p_air:.2f} instead of {p3:.2f}."],
+        [("A holder that is not full: partly. ", "b"), f"An empty {100 * empty:.0f} % of the volume would explain the whole porosity difference, but "
+         "probably only a small part of the higher F. The effect on F depends on where the gap is relative to the electrodes in the cap. "
+         "Together with trapped air it can explain both the high porosity and the high F."],
+        [("Change of structure: unknown. ", "b"), "Drying cracks and lost layering can change F, mainly in clay, but cannot be tested with "
+         "these data."],
+        [("Random handling differences: no. ", "b"), f"Disturbing a sample changes F by {100 * (b['F']['ratio'] - 1):.0f} % on average. Single pairs "
+         "differ much more, but that averages out over the SIP5 samples. The cause must be systematic in the SIP5 campaign, which the pairs "
+         "cannot show, since both halves followed the SIP3 procedure."],
+    ])
+    R.p("Air or an empty part of the holder lowers the conductivity at every salinity. That raises F, but lowers ECs or leaves it about the same. "
+        "These mechanisms therefore do not explain the ECs gap. If they cause the high F, it reflects lab conditions and not sediment "
+        "below the water table, which is a further reason not to use it. In clay the F difference is less certain "
+        f"(ratio {pm['F clay']['ratio']:.2f}, 95 % interval {pm['F clay']['lo']:.2f}–{pm['F clay']['hi']:.2f}), and the organic-rich SIP3 samples may lower F there.")
+    R.p(("Interpretation. ", "b"), "The high F and the high ECs can thus have two separate causes: air or incomplete filling for F, and residual "
+        "salt for ECs. One shared cause is also possible. A high F together with a high ECs is what a flattened relation between σ′ and σw gives: too much "
         "conductivity at low salinity, or too little at high salinity. Salt that had not left the samples at the low steps and salt that "
         "had not fully entered them at the high steps both work in that direction, which fits the short SIP5 steps (section 3). This is "
-        "not proven: F hardly changes when the low steps are left out (section 5), so the high F must come from the high steps or from "
+        "not proven either: F hardly changes when the low steps are left out (section 5), so the high F must come from the high steps or from "
         "the samples themselves.")
     R.p(("Conclusion. ", "b"), "The analysis per unit supports leaving SIP5 out. It also weakens the case for using only its F, which is "
         "higher than SIP3 in the same units and does not fit the porosity.")
@@ -1092,7 +1117,7 @@ def build(d, r, gd, pd_, figs):
          + ", ".join(f"{li} {M.loc[(li, 'marine'), 'E3']:.3f}" for li in main4) + " S/m for marine deposits. These are higher "
          "than the lithoclass averages, so the distinction by facies in the look-up table is needed."],
         [("Porosity and F point the same way. ", "b"), "In SIP5, F and ECs are both higher within the same units, at an equal or higher "
-         "porosity. Packing or geology does not give that combination. The differences in ECs are mostly larger than between in-situ and "
+         "porosity. Trapped air or holders that were not full could explain the high F and porosity, but not the high ECs. The differences in ECs are mostly larger than between in-situ and "
          "disturbed samples."],
         [("Leave SIP5 out, preferably for F as well. ", "b"), f"Only {gone} SIP5 samples (NAWO sand without a size class) are from a "
          f"unit and lithoclass that SIP3 lacks. Without SIP5 the geometric mean F changes by {100 * dF['k']:+.0f} % in clay and at most "
@@ -1115,10 +1140,11 @@ def build(d, r, gd, pd_, figs):
                "(manuscript), and is the first σw the water measured in equilibrium with the samples?",
                "Is the holder included in the SIP3 dry and wet masses, and what are its mass and volume? Were the holders "
                "completely filled after drying and resaturation, in clay and peat in particular?",
-               "Which masses and volumes were used for the SIP5 porosity, and is there a dry mass per sample?",
+               "Which masses and volumes were used for the SIP5 porosity, and is there a dry mass per sample? Was the degree of "
+               "saturation checked, and were the holders full?",
                "Are there XRD analyses of SIP5 or SIP3 samples, or can a few clay samples from Walcheren and elsewhere be "
                "analysed?",
-               "Can a few SIP5 samples (clay and sand) be remeasured with the SIP3 protocol?"])
+               "Can a few SIP5 samples (clay and sand) be remeasured with the SIP3 protocol, and weighed dry and saturated?"])
 
     # --- 10 sources ----------------------------------------------------------------------------
     R.h("10  Sources, scripts and outputs")
