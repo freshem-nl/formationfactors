@@ -64,7 +64,7 @@ VARIANTS = [
     ("SIP5", "p1_10", "log", "SIP5 1.04 + 9.78 only"),
     ("SIP5", "p4_14", "log", "SIP5 log, 4.17–14.0"),
 ]
-AUTHORS = "Romee van Dam and Joost Delsman (Deltares)"
+AUTHORS = "Joost Delsman and Romee van Dam (Deltares)"
 DOCS = {
     "rep16": "Revil, A. (2016). Final report on the electrical conductivity and induced polarization of 72 core "
              "samples for Deltares (docs/Report Revil final.docx), section 3.2, Figure 6 and Appendix A.",
