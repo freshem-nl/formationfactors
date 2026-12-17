@@ -3,10 +3,10 @@
 Covers near-duplicate SIP5 samples and measurement error, the salinity steps and sample preparation of both data sets
 (from the lab reports and papers in docs/), the raw in-phase conductivities at equal pore-water conductivity,
 refits with varying fit types and with suspect salinity steps left out, the effect of geology (origin of the
-samples, NAWA / NAWO in Zeeland, smectite), and porosity and the comparison per lithostratigraphic unit.
+samples, NAWA / NAWO in Zeeland, smectite), porosity and the comparison per lithostratigraphic unit, and sample handling.
 
-Uses src/4-analyze/sip5_duplicates_measurement_error.py, sip5_refit_sip3_salinities.py, sip5_geology_cec.py and
-sip5_porosity_lithostrat.py. Writes
+Uses src/4-analyze/sip5_duplicates_measurement_error.py, sip5_refit_sip3_salinities.py, sip5_geology_cec.py,
+sip5_porosity_lithostrat.py and sip5_sample_handling.py. Writes
 reports/sip5_sip3_comparison/sip5_sip3_report.docx and the figures; --pdf also writes the PDF with Microsoft Word.
 
     python src/5-visualize/write_sip5_sip3_report.py [--pdf]
@@ -39,6 +39,7 @@ dup = importlib.import_module("sip5_duplicates_measurement_error")
 ref = importlib.import_module("sip5_refit_sip3_salinities")
 geo = importlib.import_module("sip5_geology_cec")
 por = importlib.import_module("sip5_porosity_lithostrat")
+han = importlib.import_module("sip5_sample_handling")
 
 REP = ROOT / "reports" / "sip5_sip3_comparison"
 OUT = REP / "sip5_sip3_report.docx"
@@ -65,14 +66,14 @@ VARIANTS = [
 ]
 DOCS = {
     "rep16": "Revil, A. (2016). Final report on the electrical conductivity and induced polarization of 72 core "
-             "samples for Deltares (docs/Report Revil final.docx), section 3.2.",
+             "samples for Deltares (docs/Report Revil final.docx), section 3.2, Figure 6 and Appendix A.",
     "mail16": "Questions to and answers by A. Revil, October–December 2016 (docs/questions_revil.docx).",
     "wrr17": "Revil, A., et al. (2017). Complex conductivity of soils. Water Resources Research, "
              "doi:10.1002/2017WR020655 (docs/Reviletal___2017___Water_Resources_Research.pdf), pp. 10–16.",
     "sl23": "Richard, J., Ghorbani, A., Revil, A., Vaudelet, P. (2023). Spectral induced polarization analysis of "
             "core samples, meeting of 12 July 2023 (docs/2023-07-12-RICHARD-et-al-DELTARES-V5.pdf), slides 3–5.",
     "geo24": "Induced polarization of clay-rich materials. 6. The case of soils and unconsolidated sediments. "
-             "Geophysics manuscript GEO-2024-0846, proof (docs/GEO-2024-0846_Proof_hi.pdf), pp. 9–10, 14–18, 43, Figure 12.",
+             "Geophysics manuscript GEO-2024-0846, proof (docs/GEO-2024-0846_Proof_hi.pdf), pp. 9–10, 14–18, 40, 43, Figure 12.",
     "gji26": "Richard, J., et al. (2026). Induced polarization of soils and unconsolidated sediments. Geophysical "
              "Journal International 245, doi:10.1093/gji/ggag067, pp. 7–8 and 18. Published version of [5].",
     "grif25": "Griffioen, J., Felder, M., Molenaar, N., Spijker, J., Hoving, A. (2025). Sediment mineralogy and "
@@ -417,6 +418,34 @@ def fig_porosity(p, path):
     plt.close(fig)
 
 
+def fig_salt(h, path):
+    """Pore-water conductivity that the SIP5 samples must have had, against the bath."""
+    q = h["need"]
+    fig, ax = plt.subplots(figsize=(8, 4.6))
+    x = np.array([0.02, 25])
+    ax.plot(x, x, "--", color="#555555", lw=1)
+    ax.text(0.052, 0.043, "pore water = bath", fontsize=8.5, color="#555555", rotation=31, rotation_mode="anchor", va="top")
+    ax.axhspan(0.14, 0.75, color="#dce6f2", lw=0, zorder=0)
+    ax.text(22, 0.16, "first bath (0.14–0.75 S/m)", fontsize=8.5, color="#44546a", ha="right")
+    for k, li in enumerate(han.LITHOS):
+        g = q[q["litho"] == li]
+        w = g["bath"] * (1 + 0.07 * (k - 1.5))
+        lo = g["q25"].clip(lower=0.012)
+        ax.errorbar(w, g["needed"], yerr=[g["needed"] - lo, g["q75"] - g["needed"]], fmt="o", ms=7, color=LITHO_COLOR[li],
+                    mec=MARKER_EDGE, ecolor=MARKER_EDGE, elinewidth=0.9, label=f"{li} ({LITHO_NAME[li]}), n = {g['n'].iloc[0]}", zorder=3)
+    ax.set_xscale("log")
+    ax.set_yscale("log")
+    ax.set_xlim(0.02, 25)
+    ax.set_ylim(0.012, 25)
+    ax.set_xlabel("conductivity of the bath, SIP5 (S/m)")
+    ax.set_ylabel("pore-water conductivity needed (S/m)")
+    ax.legend(fontsize=8.5, frameon=False, loc="upper left")
+    _style(ax)
+    fig.tight_layout()
+    fig.savefig(path, dpi=200)
+    plt.close(fig)
+
+
 def fig_units(p, path):
     """SIP5 / SIP3 per unit and lithoclass against the in-situ / disturbed twins."""
     u = p["units"].iloc[::-1].reset_index(drop=True)
@@ -456,7 +485,7 @@ def val(summary, data, s, fit, li, col):
     return q[col].iloc[0] if len(q) else np.nan
 
 
-def build(d, r, gd, pd_, figs):
+def build(d, r, gd, pd_, hd, figs):
     R = Report()
     S = r["summary"]
     bulk = r["bulk"]
@@ -498,10 +527,22 @@ def build(d, r, gd, pd_, figs):
     rat3 = pd_["cec3"].groupby("litho")["rat"].median()
     rat3n = pd_["cec3"][pd_["cec3"]["naw"]].groupby("litho")["rat"].median()
 
+    main4 = ["k", "kz", "zf", "zm"]
+    nd_ = hd["need"].set_index(["litho", "step"])
+    bd = hd["bound"]
+    n_above, n_bound = int(bd["above"].sum()), int(bd["n"].sum())
+    ht, ph, sw_ = hd["time"], hd["photos"], hd["swelling"]
+    sw6 = sw_[sw_["fresh"] == 0.60]
+    low3 = [nd_.loc[(li, "0.031"), "needed"] for li in ["k", "kz", "zf"]]
+
+    def nrange(step):
+        v = [nd_.loc[(li, step), "needed"] for li in main4]
+        return f"{min(v):.1f}–{max(v):.1f}"
+
     # --- title -------------------------------------------------------------------------------
     t = R.doc.add_paragraph()
     t.paragraph_format.space_before = Pt(60)
-    run = t.add_run("SIP5 against SIP3: duplicates, salinity steps and fits")
+    run = t.add_run("SIP5 against SIP3: can the 2016 samples be used?")
     run.bold, run.font.size, run.font.color.rgb = True, Pt(22), ACCENT
     R.p("Why the 2016 SIP5 surface conductivity is several times the 2023 SIP3 value, and what to use in the "
         "look-up tables", size=13)
@@ -510,7 +551,6 @@ def build(d, r, gd, pd_, figs):
     R.p("")
     k5, k3 = ecs("SIP5", "published", "published", "k"), ecs("SIP3", "published", "published", "k")
     m5, m3 = ecs("SIP5", "published", "published", "zm"), ecs("SIP3", "published", "published", "zm")
-    main4 = ["k", "kz", "zf", "zm"]
     same_steps = [ecs("SIP5", "p1_10", "log", li) / ecs("SIP3", "no_first_hi", "log", li) for li in main4]
     nolow_pub = [ecs("SIP5", "no_low", "log", li) / ecs("SIP5", "published", "published", li) for li in main4]
     nolow_ecs = [ecs("SIP5", "no_low", "log", li) for li in main4]
@@ -524,43 +564,27 @@ def build(d, r, gd, pd_, figs):
     f_text = (f"close to SIP3 in sandy clay and fine sand ({100 * f_vs3['kz']:+.0f} and {100 * f_vs3['zf']:+.0f} %) "
               f"but higher in clay ({100 * f_vs3['k']:+.0f} %) and medium sand ({100 * f_vs3['zm']:+.0f} %)")
     R.box("Summary", [
-        [("Question: ", "b"), "the 72 SIP5 samples (Revil, measured in 2016) fill gaps in the SIP3 data (2023) of "
-         "the look-up tables. Their surface conductivity ECs is several times that of SIP3 in the same lithoclass "
-         f"(clay {k5:.2f} against {k3:.3f} S/m, medium sand {m5:.2f} against {m3:.3f} S/m). Are the SIP5 samples "
-         "duplicates, and is the gap a matter of fit or of measurement?"],
-        [("Duplicates: ", "b"), "no two SIP5 samples share a depth interval, but 17 pairs are adjacent samples of the "
-         "same unit and lithoclass. Their ECs differs as much as a repeated measurement "
-         f"(σ ln {err.loc['lnE', 'sd_adjacent_sip5']:.2f} against {err.loc['lnE', 'sd_meas']:.2f}). Measurement error "
-         "is small next to the spread within a lithoclass, so duplication is a minor issue. One sample "
-         "(B48B9742, 2.6 m) is physically impossible (F below 1/porosity) and should be excluded."],
-        [("Raw data: ", "b"), "at the same pore-water conductivity, SIP5 samples conduct "
-         f"{ratio('k', 0.02, 0.045):.0f}–{ratio('kz', 0.02, 0.045):.0f} times more than SIP3 at 0.03 S/m, "
-         "1.5–2 times more at 1 S/m and about the same at 9–10 S/m. The gap is in the measurements, not in the fit."],
-        [("Fits: ", "b"), "leaving out the low and intermediate SIP5 steps, or fitting in log space as SIP3 does, "
-         f"does not close the gap: without the suspect steps SIP5 ECs is {min(nolow_ecs):.2f}–{max(nolow_ecs):.2f} "
-         f"S/m in clay, sandy clay and sand, at least {min(same_steps):.0f}–{max(same_steps):.0f} times SIP3 fitted on "
-         f"the same two steps. SIP5 F is then stable within about {100 * f_spread:.0f} % between fits, and {f_text}."],
-        [("Cause: ", "b"), "the lab procedures differ. SIP5 was first saturated at 0.53 S/m and taken down to "
-         "0.031 S/m by diffusion only, and the later steps had 2–6 weeks; SIP3 went upward only, with 4 weeks per "
-         "step, and its lowest step is the measured water in equilibrium with the sample. Residual salt explains the "
-         "high SIP5 conductivity at low salinity (interpretation, not stated by the lab)."],
-        [("Geology: ", "b"), "explains part of the gap, not most of it. SIP5 comes only from Walcheren, mainly from "
-         "the marine NAWA and NAWO, whereas SIP3 covers the west and north of the Netherlands and all environments. "
-         "Within NAWA and NAWO, with lithoclass, unit and region accounted for, SIP5 ECs is still "
-         f"{ci('ECs:set5')} times SIP3, and the SIP3 samples from Zeeland and surroundings are not higher than those "
-         "from elsewhere."],
-        [("Smectite: ", "b"), "does not explain it. There is no mineralogical analysis of either data set, but the "
-         f"cation exchange capacity (CEC) is similar (clay-rich samples: median {gmed[('SIP5', 'clay-rich')]:.0f} meq/100 g "
-         f"in SIP5, {gmed[('SIP3', 'clay-rich')]:.0f} in SIP3), and the CEC measured on the SIP5 samples accounts "
-         f"for only {med5.loc['zm', 'ECs_cec']:.3f}–{med5.loc['k', 'ECs_cec']:.3f} S/m, which is the SIP3 level. The literature "
-         "describes the clay along the Dutch coast as uniform, without a separate source for Zeeland."],
-        [("Porosity: ", "b"), "SIP5 also has a higher porosity and F than SIP3 in almost every unit (analysis by Romee van "
-         "Dam). In clay the porosity difference comes from the calculation method and disappears when one method is used. F should "
-         "go down with porosity, not up. The ECs gap exceeds the in-situ/disturbed differences in "
-         f"{pc['ECs']['above_band']} of {n_units} units, and at equal CEC and F it is even larger: {pci('ECs|F,CEC')} times."],
-        [("Advice: ", "b"), "leave SIP5 out of the look-up tables, for ECs and preferably also for F. For ECs in Zeeland use the "
-         "SIP3 values of marine deposits. Do not use the lab porosity of the SIP3 clay and peat samples. Ask the lab the "
-         "questions in section 9."],
+        [("Question: ", "b"), "the 72 SIP5 samples (Revil, measured in 2016) fill gaps in the SIP3 data (2023) of the look-up tables. "
+         "Their surface conductivity ECs is several times that of SIP3 in the same lithoclass "
+         f"(clay {k5:.2f} against {k3:.3f} S/m, medium sand {m5:.2f} against {m3:.3f} S/m). Can they be used together?"],
+        [("Answer: no. ", "b"), "The difference comes mainly from the measurements, not from the sediment. Leave SIP5 out of the look-up tables, for "
+         "ECs and preferably also for F. For ECs in Zeeland, use the SIP3 values of marine deposits."],
+        [("SIP5 contradicts itself. ", "b"), f"In {n_above} of {n_bound} samples the published ECs is higher than the whole conductivity measured "
+         f"at 0.031 S/m, which the linear model does not allow. In medium sand this holds for {int(bd.loc['zm', 'above'])} of "
+         f"{int(bd.loc['zm', 'n'])} samples (median ECs {bd.loc['zm', 'published']:.2f} S/m, measured {bd.loc['zm', 'sigma_low']:.3f} S/m). No "
+         "other fit or choice of salinity steps brings SIP5 in line with SIP3 in all lithoclasses."],
+        [("Duplicates: ", "b"), "17 pairs of SIP5 samples are adjacent, but measurement error is small next to the spread within a lithoclass. "
+         "This is a minor issue."],
+        [("Geology and smectite ", "b"), "explain a small part. Within the marine NAWA and NAWO deposits SIP5 ECs is still "
+         f"{ci('ECs:set5')} times SIP3. The cation exchange capacity (CEC) of both data sets is similar and accounts for only "
+         f"{med5.loc['zm', 'ECs_cec']:.3f}–{med5.loc['k', 'ECs_cec']:.3f} S/m. At equal CEC and F, SIP5 ECs is {pci('ECs|F,CEC')} times higher."],
+        [("Porosity and F ", "b"), "are also higher in SIP5 (analysis by Romee van Dam). In clay the porosity difference comes from the "
+         f"calculation method. F is {pci('F')} times higher, which does not fit the porosity. The ECs difference exceeds the in-situ/disturbed "
+         f"range in {pc['ECs']['above_band']} of {n_units} units."],
+        [("Likely causes: ", "b"), "salt that was still in the clay, sandy clay and fine sand samples at the lowest salinity; swelling and "
+         f"shrinking of clay (ECs at most {sw6['ECs_ratio'].max():.1f} times too high for a porosity change from 0.60 to 0.50); and trapped air or "
+         "incomplete filling for F. The excess at 1 S/m, which also occurs in medium sand, remains unexplained. The lab can "
+         "check most of this (section 10)."],
     ])
     R.page_break()
     R.p(("Contents", "b"), size=13)
@@ -574,7 +598,7 @@ def build(d, r, gd, pd_, figs):
         "20261113_tbl20_WPchloride_FFdata.xlsx). Where a sample has no SIP3 result, the SIP5 result is used: these are "
         "72 samples from 9 boreholes in Zeeland measured by Revil in 2016 (data_sampling_surface_conductance_"
         "results2JD.xlsx). The look-up table report already noted that SIP5 ECs is 3 to 67 times SIP3 ECs in the "
-        "same lithoclass and facies. This note examines five questions:")
+        "same lithoclass and facies. This note examines six questions:")
     R.bullets(["Are SIP5 samples so close in location and geology that they are duplicates, and is the measurement "
                "error large compared with the spread of the data set? (section 2)",
                "How do the lab procedures of SIP5 and SIP3 differ? (section 3)",
@@ -583,7 +607,8 @@ def build(d, r, gd, pd_, figs):
                "Can geology explain the gap: the origin of the samples, the NAWA and NAWO deposits of Zeeland, or their "
                "smectite content? (section 6)",
                "Do porosity and F differ as well, per lithostratigraphic unit, and is that within the difference between "
-               "in-situ and disturbed samples? (section 7, after an analysis by Romee van Dam)"])
+               "in-situ and disturbed samples? (section 7, after an analysis by Romee van Dam)",
+               "Can sample handling explain the differences: packing, air, swelling clay, or incomplete exchange of the salt? (section 8)"])
     R.p("All statistics are in ln-space and use the samples of the look-up table scripts (grouping_explorer.lab."
         "samples, default options: disturbed and unpaired in-situ samples, SIP5 where SIP3 ECs is missing, ECs at "
         "the 10⁻⁴ S/m floor treated as missing). Geometric means are reported. Lithoclasses: k clay, kz sandy clay "
@@ -647,7 +672,7 @@ def build(d, r, gd, pd_, figs):
 
     # --- 3 methods ---------------------------------------------------------------------------
     R.h("3  Lab procedures of SIP5 and SIP3")
-    R.p("Table 4 compares the procedures as described in the lab documents. Sources are listed in section 10; "
+    R.p("Table 4 compares the procedures as described in the lab documents. Sources are listed in section 11; "
         "statements are paraphrased.")
     R.table(["", "SIP5 (measured 2016)", "SIP3 (measured 2023)"], [
         ["First saturation", "Dried, vacuum-saturated with degassed NaCl brine, about 15 samples per container. "
@@ -658,6 +683,8 @@ def build(d, r, gd, pd_, figs):
         ["Order of steps", "0.526 → 0.031 (downward) → 1.04 → 4.17 → 9.78 → 14.0 S/m [1, 2]",
          "Upward only: first level → 1 → 10 S/m; coarse sand → 0.1 → 1 S/m [5]"],
         ["Later steps", "Diffusion in a large tank, solution changed regularly [1]", "Idem [5]"],
+        ["Holder during exchange", "Plastic bucket with the lid on, one small hole in the lid, stacked in layers (photo, [1], Figure 6)",
+         "Holder with the lid on, about five holes in the lid, apparently one layer (photo, [5], Figure 4c)"],
         ["Time per step", "\"Several weeks\"; dates: 27 June, 8 Aug, 5 Sep, 18 Sep 2016 (≈6, 4 and 2 weeks); "
          "equilibrium checked on a few samples by repeated spectra [1]", "4 weeks per step [5]"],
         ["Intermediate step", "σw varies per sample (0.14–0.75 S/m): samples released salt into the containers. "
@@ -670,11 +697,11 @@ def build(d, r, gd, pd_, figs):
         ["Cell constant", "16.5 m⁻¹ [1]", "8.6 m⁻¹ [5]"],
         ["Porosity", "From the saturated mass and the volume, grain density 2650 kg/m³ assumed [1, 3]",
          "From the water mass (wet − dry) and the volume [5]; see section 7"],
-    ], "Lab procedures. Numbers in brackets refer to the sources in section 10.", widths=[2.6, 7.0, 6.8], size=8,
+    ], "Lab procedures. Numbers in brackets refer to the sources in section 11.", widths=[2.6, 7.0, 6.8], size=8,
         align="lll")
     R.p("Frequency, temperature correction and electrical model are the same, so they cannot explain the gap. The "
         "differences are the downward step to the lowest SIP5 salinity, the shorter equilibration of the SIP5 "
-        "steps, the intermediate SIP5 step, the fit space, and for SIP3 the different steps for coarse sand. The "
+        "steps, the lids, the intermediate SIP5 step, the fit space, and for SIP3 the different steps for coarse sand. The "
         "documents contradict each other on two points: the 2017 paper places the lowest salinity first (report and "
         "e-mail: 0.526 S/m first), and the 2017 paper lists other salinities (0.031, 0.53, 1.15, 5.7, 14.7, 22 S/m) "
         "than the raw files. For SIP3 the slides say distilled water and the manuscript 0.1 S/m NaCl.")
@@ -708,7 +735,9 @@ def build(d, r, gd, pd_, figs):
         "the brine and from the soil itself remained when the samples were taken down to 0.031 S/m by diffusion. It "
         "does not explain the excess of 1.5–2 at 1 S/m; incomplete equilibration of the upward steps would lower σ′ "
         "at the higher steps instead. The documents do not resolve this (this is an interpretation, not a lab "
-        "statement).")
+        "statement). Section 8.3 quantifies it. "
+        "It also shows that medium sand has no excess at 0.031 S/m when compared with SIP3 samples of NAWA and NAWO only; the factor 2.8 in "
+        "Table 5 is relative to all deposits.")
 
     # --- 5 fits ------------------------------------------------------------------------------
     R.h("5  Refits with varying fit types and salinity steps")
@@ -904,9 +933,8 @@ def build(d, r, gd, pd_, figs):
         f"{nreg.loc[('zm', 'SIP3 west'), 'Mn']:.4f} S/m), although the frequency range and salinity differ. Within SIP3, Mn "
         f"outside the south-west is {ci('Mn:elsewhere')} times that in the south-west, so there is no sign of more smectite in "
         "Zeeland.")
-    R.p(("Interpretation. ", "b"), "A roughly constant excess of about 0.2–0.4 S/m, independent of the clay content, is "
-        "what one would expect from additional salt in the pore water or another offset of the measurement, not from a "
-        "clay mineral. This supports the explanation of section 4, but does not prove it.")
+    R.p(("Interpretation. ", "b"), "The excess of the published ECs is about 0.2–0.4 S/m whatever the clay content. A clay mineral would not give "
+        "that. It points to the measurement or the fit, for example extra salt in the pore water (section 8).")
 
     R.h("6.5  Does the clay of Zeeland have another origin?", 2)
     R.p("Published clay mineralogy gives no reason to expect more smectite in Zeeland than in the other marine deposits:")
@@ -1063,12 +1091,21 @@ def build(d, r, gd, pd_, figs):
          f"an F about {100 * (1 - a_s):.0f} % lower (m = 1.7), but SIP5 F is {100 * (pm['F sand']['ratio'] - 1):.0f} % higher. The SIP5 m "
          f"of {pl.loc[('zm', True), 'm']:.1f} in medium sand is also high next to {pl.loc[('zm', False), 'm']:.1f} in SIP3."],
     ])
+    R.p("Section 8 examines whether the handling of the samples can cause this combination.")
+    gs_ = d["group_stats"].set_index(["group", "variant"])["mean_lnF"]
+    dF = {li: np.exp(gs_[(li, "no_sip5")] - gs_[(li, "all")]) - 1 for li in LITHOS}
+    s5u = pd_["samples"][pd_["samples"]["sip5"]]
+    gone = int((~s5u["unit"].isin(pu.index)).sum())
+
+    # --- 8 sample handling ---------------------------------------------------------------------
+    R.h("8  Sample handling as a cause")
+    R.h("8.1  Packing, air and filling of the holder", 2)
     rF, p3, p5 = pm["F sand"]["ratio"], pl.loc[("zm", False), "phi"], pl.loc[("zm", True), "phi"]
     sat = rF ** -0.5                                                    # F ~ S^-2 for a partly saturated sample
     p_dense = p3 * rF ** (-1 / 1.7)
     p_air = p3 + (1 - sat) * p3 / (por.RHO_G - 1)                       # apparent porosity with the SIP5 method
     empty = 1 - (por.RHO_G - (por.RHO_G - 1) * p5) / (por.RHO_G - (por.RHO_G - 1) * p3)
-    R.p(("Can packing or sample handling explain the higher F? ", "b"), "At least partly, but not the higher ECs. The estimates below are "
+    R.p("Packing, trapped air and the filling of the holder can explain at least part of the higher F, but not the higher ECs. The estimates are "
         f"for sand, where F is {rF:.1f} times higher, and compare the median porosity of medium sand, {p5:.2f} in SIP5 and {p3:.2f} in SIP3:")
     R.bullets([
         [("Denser packing: no. ", "b"), f"It would need a porosity of about {p_dense:.2f} (m = 1.7), whereas SIP5 reports a higher one."],
@@ -1078,7 +1115,7 @@ def build(d, r, gd, pd_, figs):
          "probably only a small part of the higher F. The effect on F depends on where the gap is relative to the electrodes in the cap. "
          "Together with trapped air it can explain both the high porosity and the high F."],
         [("Change of structure: unknown. ", "b"), "Drying cracks and lost layering can change F, mainly in clay, but cannot be tested with "
-         "these data."],
+         "these data. Section 8.2 covers swelling and shrinking."],
         [("Random handling differences: no. ", "b"), f"Disturbing a sample changes F by {100 * (b['F']['ratio'] - 1):.0f} % on average. Single pairs "
          "differ much more, but that averages out over the SIP5 samples. The cause must be systematic in the SIP5 campaign, which the pairs "
          "cannot show, since both halves followed the SIP3 procedure."],
@@ -1087,67 +1124,139 @@ def build(d, r, gd, pd_, figs):
         "These mechanisms therefore do not explain the ECs gap. If they cause the high F, it reflects lab conditions and not sediment "
         "below the water table, which is a further reason not to use it. In clay the F difference is less certain "
         f"(ratio {pm['F clay']['ratio']:.2f}, 95 % interval {pm['F clay']['lo']:.2f}–{pm['F clay']['hi']:.2f}), and the organic-rich SIP3 samples may lower F there.")
-    R.p(("Interpretation. ", "b"), "The high F and the high ECs can thus have two separate causes: air or incomplete filling for F, and residual "
-        "salt for ECs. One shared cause is also possible. A high F together with a high ECs is what a flattened relation between σ′ and σw gives: too much "
-        "conductivity at low salinity, or too little at high salinity. Salt that had not left the samples at the low steps and salt that "
-        "had not fully entered them at the high steps both work in that direction, which fits the short SIP5 steps (section 3). This is "
-        "not proven either: F hardly changes when the low steps are left out (section 5), so the high F must come from the high steps or from "
-        "the samples themselves.")
-    R.p(("Conclusion. ", "b"), "The analysis per unit supports leaving SIP5 out. It also weakens the case for using only its F, which is "
-        "higher than SIP3 in the same units and does not fit the porosity.")
-    gs_ = d["group_stats"].set_index(["group", "variant"])["mean_lnF"]
-    dF = {li: np.exp(gs_[(li, "no_sip5")] - gs_[(li, "all")]) - 1 for li in LITHOS}
-    s5u = pd_["samples"][pd_["samples"]["sip5"]]
-    gone = int((~s5u["unit"].isin(pu.index)).sum())
+    R.p("The correspondence of 2016 points the same way. In field data from a nearby area, the older and lower formation factors fitted better than "
+        "those of SIP5 at high salinity (above 3 S/m), and the field conductivity of fine sand was higher than in the lab [2]. The cause was not found "
+        "at the time. At low salinity the SIP5 values did fit those field data better, but the older factors had been derived without any surface "
+        "conductivity.")
 
-    # --- 8 conclusions ------------------------------------------------------------------------
-    R.h("8  Conclusions and recommendations")
+    R.h("8.2  Swelling and shrinking of clay", 2)
+    R.p("The clay samples visibly swelled and shrank (seen by Deltares in 2016–2017; photos in [1], Appendix A, but not which samples changed at which step). Sodium clay swells most in fresh water "
+        "and shrinks in salt water, so the porosity may have changed between the salinity steps. The fit assumes one F and one ECs for all steps and "
+        "turns part of such a change into surface conductivity. We simulated a clay with a CEC of 15 meq/100 g whose porosity falls gradually "
+        "from the lowest to the highest SIP5 step, and fitted it like the lab data (Table 17).")
+    rows = []
+    for f_, g in sw_.groupby("fresh"):
+        rows.append([f"{f_:.2f} → 0.50"] + [f"{g[c].min():.{n_}f}–{g[c].max():.{n_}f}" for c, n_ in [("ECs_ratio", 1), ("ECs", 2), ("F_ratio", 1), ("low_ratio", 2)]])
+    R.table(["Porosity, 0.031 → 14 S/m", "Fitted ECs, ratio", "Fitted ECs (S/m)", "Fitted F, ratio", "σ′ at 0.031 S/m, ratio"], rows,
+            "Simulated effect of swelling and shrinking, relative to a clay that stays at a porosity of 0.50.", widths=[3.8, 3.0, 3.0, 2.8, 3.6], size=8.5,
+            note="Ranges: m = 1.7 and 2.0, linear and log fits, with and without the two lowest steps, and shrinkage space filled with pore water or "
+                 "left as a gap that does not conduct. The porosity changes are assumed; they were not measured per step.")
     R.bullets([
-        [("Duplicates are a minor issue. ", "b"), "Adjacent SIP5 samples differ in ECs as much as repeats, but "
-         "measurement error is small against the spread within a lithoclass. Averaging them changes group ECs by "
-         "at most 1.5 times; if done, treat SIP3 the same way."],
-        [("Exclude B48B9742 2.6 m. ", "b"), "Its F is below the physical lower bound."],
-        [("SIP5 ECs is not comparable with SIP3. ", "b"), "The gap is in the raw conductivities at low and "
-         "intermediate salinity, and survives every choice of fit and salinity steps. The likely cause is the "
-         "procedure: a downward step to 0.031 S/m by diffusion and shorter equilibration."],
-        [("Geology and smectite do not explain the gap. ", "b"), "Marine deposits do have a higher ECs than other "
-         f"deposits, but within the same units SIP5 is still {ci('ECs:set5')} times SIP3, and its measured CEC accounts for a "
-         "surface conductivity at the level of SIP3. The literature does not indicate a different clay origin for Zeeland."],
-        [("Use SIP3 values of marine deposits for ECs in Zeeland. ", "b"), "SIP3 gives "
-         + ", ".join(f"{li} {M.loc[(li, 'marine'), 'E3']:.3f}" for li in main4) + " S/m for marine deposits. These are higher "
-         "than the lithoclass averages, so the distinction by facies in the look-up table is needed."],
-        [("Porosity and F point the same way. ", "b"), "In SIP5, F and ECs are both higher within the same units, at an equal or higher "
-         "porosity. Trapped air or holders that were not full could explain the high F and porosity, but not the high ECs. The differences in ECs are mostly larger than between in-situ and "
-         "disturbed samples."],
-        [("Leave SIP5 out, preferably for F as well. ", "b"), f"Only {gone} SIP5 samples (NAWO sand without a size class) are from a "
-         f"unit and lithoclass that SIP3 lacks. Without SIP5 the geometric mean F changes by {100 * dF['k']:+.0f} % in clay and at most "
-         f"{100 * max(abs(v) for k, v in dF.items() if k != 'k'):.0f} % in the other lithoclasses. If SIP5 F is kept, refit it on "
-         "1.04–14.0 S/m. A Monte Carlo run with SIP3-only tables shows what the choice means for the flight lines."],
-        [("NAWO clay is the weak spot without SIP5. ", "b"), "Eight SIP3 samples remain, all from North Holland and half of them "
-         "organic-rich. Extra SIP3 measurements of clay from Zeeland would help most there."],
-        [("Treat the SIP3 porosity of clay and peat with caution. ", "b"), "It is too low in many samples and should not be used for "
-         "Archie exponents. F and ECs in the look-up tables do not depend on it."],
-        [("Check SIP3 sand. ", "b"), "SIP3 ECs of medium and coarse sand comes mostly from the 0.03–1 S/m steps, and "
-         "SIP3 ECs in general rests on the lowest step; consider this when interpreting the very low sand ECs."],
+        [("In clay it can be a real contribution. ", "b"), f"A change from 0.60 to 0.50 raises the fitted ECs by {sw6['ECs_ratio'].min():.1f}–"
+         f"{sw6['ECs_ratio'].max():.1f} times and changes F by {sw6['F_ratio'].min():.1f}–{sw6['F_ratio'].max():.1f} times. The observed ratios in clay "
+         f"and sandy clay are {pm['ECs clay']['ratio']:.1f} and {pm['F clay']['ratio']:.2f}. F only rises if shrinking leaves a gap that does not conduct."],
+        [("It is not enough. ", "b"), f"The fitted ECs stays at {sw6['ECs'].min():.2f}–{sw6['ECs'].max():.2f} S/m, against {med5.loc['k', 'ECs']:.2f} S/m "
+         f"published for clay. At 0.031 S/m swelling raises the conductivity by only {100 * (sw6['low_ratio'].min() - 1):.0f}–"
+         f"{100 * (sw6['low_ratio'].max() - 1):.0f} %, where SIP5 clay conducts {nd_.loc[('k', '0.031'), 'sigma5'] / nd_.loc[('k', '0.031'), 'expected']:.0f} "
+         "times more than expected from SIP3. Sand, where the ECs gap is largest, hardly swells."],
+        [("These are upper estimates for the gap. ", "b"), "SIP3 clay has a similar CEC and should swell too. If it did so equally, much of the effect "
+         "cancels in the comparison."],
+        [("The photos do not show an effect. ", "b"), f"The {int(ph.loc['proud', 'n'])} samples that stand slightly above the rim have "
+         f"{ph.loc['proud', 'ECs']:.2f} times the median ECs of their lithoclass and {ph.loc['proud', 'F']:.2f} times the F; the "
+         f"{int(ph.loc['gap', 'n'])} with visible gaps {ph.loc['gap', 'ECs']:.2f} and {ph.loc['gap', 'F']:.2f} times. This is a rough check: the samples were "
+         "classified by eye, and the salinity step of the photos is unknown."],
     ])
-    R.h("9  Questions for the lab")
-    R.bullets(["Was 0.526 S/m indeed the first SIP5 saturation, followed by a downward step to 0.031 S/m (the 2017 "
-               "paper says the lowest salinity came first)?",
-               "How long was each SIP5 step equilibrated, and are the repeated spectra used to check equilibrium "
-               "available?",
-               "Which steps and which fit produced the published SIP5 F and ECs?",
-               "Were the 2023 SIP3 samples first saturated with distilled water (slides) or with 0.1 S/m NaCl "
-               "(manuscript), and is the first σw the water measured in equilibrium with the samples?",
-               "Is the holder included in the SIP3 dry and wet masses, and what are its mass and volume? Were the holders "
-               "completely filled after drying and resaturation, in clay and peat in particular?",
-               "Which masses and volumes were used for the SIP5 porosity, and is there a dry mass per sample? Was the degree of "
-               "saturation checked, and were the holders full?",
-               "Are there XRD analyses of SIP5 or SIP3 samples, or can a few clay samples from Walcheren and elsewhere be "
-               "analysed?",
-               "Can a few SIP5 samples (clay and sand) be remeasured with the SIP3 protocol, and weighed dry and saturated?"])
 
-    # --- 10 sources ----------------------------------------------------------------------------
-    R.h("10  Sources, scripts and outputs")
+    R.h("8.3  Incomplete exchange of the salt", 2)
+    R.p("If the pore water was saltier than the bath, σ′ is too high for the σw that was used in the fit. We calculated the pore-water conductivity "
+        "that the SIP5 samples of NAWA and NAWO must have had to give their measured σ′ with the F and ECs of SIP3 in the same units and "
+        "lithoclass (Figure 11).")
+    R.figure(figs["salt"], "Pore-water conductivity needed to explain the SIP5 conductivities with the F and ECs of SIP3 (NAWA and NAWO; median and "
+             "quartiles). Points on the dashed line need no explanation.", width=14)
+    R.bullets([
+        [("At 0.031 S/m residual salt fits in clay, sandy clay and fine sand. ", "b"), f"The pore water needed is {min(low3):.1f}–{max(low3):.1f} S/m, about "
+         "the level of the first bath. These samples would then have kept part of the salt that they held at the first step (see below)."],
+        [("Medium sand had no excess at that step. ", "b"), f"SIP5 gives {nd_.loc[('zm', '0.031'), 'sigma5']:.3f} S/m, SIP3 predicts "
+         f"{nd_.loc[('zm', '0.031'), 'expected']:.3f} S/m. The exchange was complete there, and the samples have a low surface conductivity, as in SIP3."],
+        [("At 0.53 S/m the samples were saltier than their bath. ", "b"), f"They needed {nrange('0.53')} S/m. Salt from the original groundwater that stayed "
+         "behind on drying can explain this; Revil also reports that the samples released salt [2]."],
+        [("The excess at 1 S/m remains unexplained. ", "b"), f"It needs {nrange('1.04')} S/m, also in medium sand, which had little salt left at "
+         "0.031 S/m. If that was the previous step, residual salt cannot do this. A bath that was saltier than recorded, or another order of the steps, could."],
+        [("At 10–14 S/m the points are near the line, ", "b"), "somewhat below it in clay and medium sand. Salt that had not fully entered would give this, "
+         "and so would a higher F."],
+    ])
+    R.p(f"The lids may have slowed the exchange. An open sample of 2.5 cm exchanges with a time constant of about {ht['open']:.0f} days, so 2–6 weeks is "
+        f"enough. With a tight lid and one hole of about 7 mm it is roughly {ht['film'] / 30:.0f}–{ht['direct'] / 30:.0f} months. The lids cannot have been "
+        "that tight, because medium sand did reach equilibrium. A possible explanation is that swollen clay pressed against the lid and closed off the hole, "
+        "while a film of water remained above the sand, as some photos show. This is a hypothesis.")
+
+    R.h("8.4  Published ECs against the lowest step", 2)
+    R.p("One check needs neither SIP3 nor an explanation. In the linear model σ′ = σw/F + ECs, ECs can never be higher than the conductivity measured "
+        "at the lowest salinity. If that measurement was itself too high because of residual salt, the true limit is even lower (Table 18).")
+    R.table(["Litho", "n", "Published ECs, SIP5 (S/m)", "σ′ at 0.031 S/m (S/m)", "Samples with ECs above σ′", "ECs SIP3, NAWA + NAWO (S/m)"],
+            [[li, str(int(bd.loc[li, "n"])), fmt(bd.loc[li, "published"]), fmt(bd.loc[li, "sigma_low"], 3),
+              f"{int(bd.loc[li, 'above'])} of {int(bd.loc[li, 'n'])}", fmt(nd_.loc[(li, "1.04"), "E3"], 3)] for li in main4],
+            "Published SIP5 ECs against the upper bound from the lowest step (medians; SIP3: geometric mean).", widths=[1.3, 1.1, 3.4, 3.4, 3.6, 3.6], size=8.5)
+    R.p(f"The published ECs is too high in {n_above} of {n_bound} samples, including nearly all medium sand. There the lowest step limits ECs to about "
+        f"{bd.loc['zm', 'sigma_low']:.2f} S/m, close to SIP3. The published values follow from the steps at 0.5–4 S/m, where the excess is largely unexplained.")
+
+    R.h("8.5  Overview of the causes", 2)
+    R.table(["Possible cause", "Higher ECs", "Higher F", "Assessment"], [
+        ["Fit type and choice of steps (5)", "Part", "No", "The published values ignore the lowest step, but no fit closes the gap in all lithoclasses"],
+        ["Geology (6.2)", "Small part", "No", "Factor 4–5 remains within NAWA and NAWO"],
+        ["Smectite, CEC (6.3–6.5)", "No", "No", "CEC is similar and explains only the SIP3 level"],
+        ["Denser packing (8.1)", "No", "No", "SIP5 porosity is equal or higher"],
+        ["Trapped air, holder not full (8.1)", "No", "Yes", "Fits the high porosity and F in sand; not verified"],
+        ["Swelling and shrinking (8.2)", "Part, clay only", "Possibly", "Up to about a factor 2 to 2.5 in clay; porosity per step not known"],
+        ["Residual salt (8.3)", "Yes at 0.03–0.5 S/m", "No", "Fits clay, sandy clay and fine sand; not medium sand"],
+        ["Bath conductivity or order of steps (8.3)", "Yes at 1 S/m", "Possibly", "Open; only the lab can check"],
+    ], "Possible causes of the higher SIP5 values. Numbers in brackets refer to the sections.", widths=[4.6, 3.1, 2.0, 6.7], size=8.5, align="llll")
+    R.p("No single cause explains everything. The common factor is that the main candidates are in the lab procedure and not in the sediment.")
+
+    # --- 9 conclusions ------------------------------------------------------------------------
+    R.h("9  Conclusions and recommendations")
+    R.h("9.1  Conclusions", 2)
+    R.bullets([
+        [("SIP5 and SIP3 are not comparable. ", "b"), f"Within the same units, SIP5 ECs is {pci('ECs')} times and F {pci('F')} times higher. The gap is in the "
+         "raw conductivities, mainly below about 4 S/m."],
+        [("The published SIP5 ECs does not agree with the SIP5 measurements. ", "b"), f"In {n_above} of {n_bound} samples it is higher than the conductivity at "
+         "the lowest salinity. In medium sand that step supports an ECs as low as in SIP3."],
+        [("The sediment does not explain the gap. ", "b"), "Marine deposits have a higher ECs than other deposits, but within NAWA and NAWO, with lithoclass "
+         f"and region accounted for, a factor {mod['ECs:set5'][0]:.1f} remains. The CEC is similar, and the literature does not indicate another clay origin for Zeeland."],
+        [("Sample handling is the most likely cause. ", "b"), "Residual salt fits the lowest step in clay, sandy clay and fine sand. Swelling and "
+         "shrinking may add a factor of up to about 2 to 2.5 in clay. Trapped air or incomplete filling can explain the higher F. The excess at 1 S/m is open."],
+        [("The porosities are not comparable either. ", "b"), "The two campaigns used different methods. The SIP3 porosity of clay and peat is too low in many "
+         "samples. F and ECs in the look-up tables do not depend on it."],
+        [("Duplicates and measurement error are minor. ", "b"), "Averaging adjacent SIP5 samples changes group ECs by at most 1.5 times."],
+    ])
+    R.h("9.2  Recommendations", 2)
+    R.bullets([
+        [("Leave SIP5 out of the look-up tables, preferably for F as well. ", "b"), f"Only {gone} SIP5 samples (NAWO sand without a size class) are from a "
+         f"unit and lithoclass that SIP3 lacks. Without SIP5 the geometric mean F changes by {100 * dF['k']:+.0f} % in clay and at most "
+         f"{100 * max(abs(v) for k, v in dF.items() if k != 'k'):.0f} % in the other lithoclasses."],
+        [("Use the SIP3 values of marine deposits for ECs in Zeeland: ", "b"), ", ".join(f"{li} {M.loc[(li, 'marine'), 'E3']:.3f}" for li in main4) +
+         " S/m. These are higher than the lithoclass averages, so the distinction by facies in the look-up table is needed."],
+        [("Show the effect on the flight lines ", "b"), "with a Monte Carlo run on SIP3-only tables."],
+        [("If SIP5 F is kept anyway, ", "b"), "refit it on 1.04–14.0 S/m and exclude B48B9742 2.6 m, whose F is below the physical limit."],
+        [("Add SIP3 measurements of clay from Zeeland. ", "b"), "Without SIP5, NAWO clay has eight samples, all from North Holland and half of them "
+         "organic-rich."],
+        [("Do not use the lab porosity of SIP3 clay and peat, ", "b"), "for example for Archie exponents."],
+        [("Interpret very low SIP3 ECs in sand with care. ", "b"), "SIP3 ECs rests on the lowest salinity step, and for medium and coarse sand mostly on the "
+         "0.03–1 S/m steps."],
+    ])
+    R.h("10  Questions for the lab")
+    R.p(("SIP5: salinity steps", "b"))
+    R.bullets(["What was the order of the steps? The report has 0.526 S/m first and then 0.031 S/m, the 2017 paper the lowest salinity first.",
+               "Is the conductivity of the 1.04 S/m bath correct, and was it measured during and after the step? Why does the 2017 paper list other "
+               "salinities than the raw files?",
+               "How long was each step equilibrated, and are the repeated spectra used to check equilibrium available?",
+               "Were the lids on during all steps, were the holders stacked, and was the water inside the holders ever measured?",
+               "Which steps and which fit produced the published F and ECs, and how can ECs exceed the conductivity at 0.031 S/m?"])
+    R.p(("SIP5: samples", "b"))
+    R.bullets(["Which samples swelled, shrank or overflowed, at which step, and was material removed? When were the photos taken?",
+               "Which masses and volumes were used for the porosity, and is there a dry mass per sample? Was the degree of saturation checked, and were "
+               "the holders full?"])
+    R.p(("SIP3", "b"))
+    R.bullets(["Were the samples first saturated with distilled water (slides) or with 0.1 S/m NaCl (manuscript), and is the first σw the water measured "
+               "in equilibrium with the samples?",
+               "Is the holder included in the dry and wet masses, and what are its mass and volume? Were the holders completely filled after "
+               "drying and resaturation, in clay and peat in particular? Did the clay swell?"])
+    R.p(("New measurements", "b"))
+    R.bullets(["Can a few SIP5 samples (clay and sand) be remeasured with the SIP3 protocol, and weighed dry and saturated?",
+               "Are there XRD analyses of SIP5 or SIP3 samples, or can a few clay samples from Walcheren and elsewhere be analysed?"])
+
+    # --- 11 sources ----------------------------------------------------------------------------
+    R.h("11  Sources, scripts and outputs")
     R.bullets([f"[{i}] {DOCS[k]}" for i, k in enumerate(["rep16", "mail16", "wrr17", "sl23", "geo24", "gji26", "grif25", "stib1869"], start=1)],
               style="List Bullet")
     R.table(["Item", "Location"], [
@@ -1156,6 +1265,7 @@ def build(d, r, gd, pd_, figs):
         ["Refits and raw comparison", "src/4-analyze/sip5_refit_sip3_salinities.py → data/4-output/sip5_refit/"],
         ["Geology and CEC", "src/4-analyze/sip5_geology_cec.py → data/4-output/sip5_geology/"],
         ["Porosity and units", "src/4-analyze/sip5_porosity_lithostrat.py → data/4-output/sip5_porosity/"],
+        ["Sample handling", "src/4-analyze/sip5_sample_handling.py → data/4-output/sip5_handling/"],
         ["This report", "src/5-visualize/write_sip5_sip3_report.py → reports/sip5_sip3_comparison/"],
         ["Raw SIP5 data", "data/1-external/revil/data/<code>.txt"],
         ["Lab table", "data/1-external/20261113_tbl20_WPchloride_FFdata.xlsx"],
@@ -1191,7 +1301,7 @@ def main():
     g = geo.compute()
     p = por.compute()
     figs = {k: REP / f"fig_{k}.png" for k in ["pairs", "raw", "ratio", "examples", "variants", "origin", "geology", "cec",
-                                              "porosity", "units"]}
+                                              "porosity", "units", "salt"]}
     fig_pairs(d, figs["pairs"])
     fig_raw(r["points"], figs["raw"])
     fig_ratio(r["bulk"], figs["ratio"])
@@ -1202,7 +1312,9 @@ def main():
     fig_cec(g, p, figs["cec"])
     fig_porosity(p, figs["porosity"])
     fig_units(p, figs["units"])
-    R = build(d, r, g, p, figs)
+    h = han.compute(p)
+    fig_salt(h, figs["salt"])
+    R = build(d, r, g, p, h, figs)
     R.save(OUT)
     print(f"written {OUT}")
     if a.pdf:
