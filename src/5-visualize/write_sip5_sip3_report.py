@@ -1130,7 +1130,8 @@ def build(d, r, gd, pd_, hd, figs):
         "conductivity.")
 
     R.h("8.2  Swelling and shrinking of clay", 2)
-    R.p("The clay samples visibly swelled and shrank (seen by Deltares in 2016–2017; photos in [1], Appendix A, but not which samples changed at which step). Sodium clay swells most in fresh water "
+    R.p("A. Revil reported at the time that clay samples swelled and shrank (personal communication to Deltares, not in the documents listed in section 11). "
+        "Which samples, and at which step, is not known; [1], Appendix A, has photos of the samples. Sodium clay swells most in fresh water "
         "and shrinks in salt water, so the porosity may have changed between the salinity steps. The fit assumes one F and one ECs for all steps and "
         "turns part of such a change into surface conductivity. We simulated a clay with a CEC of 15 meq/100 g whose porosity falls gradually "
         "from the lowest to the highest SIP5 step, and fitted it like the lab data (Table 17).")
