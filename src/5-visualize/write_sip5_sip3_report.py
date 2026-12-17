@@ -64,6 +64,7 @@ VARIANTS = [
     ("SIP5", "p1_10", "log", "SIP5 1.04 + 9.78 only"),
     ("SIP5", "p4_14", "log", "SIP5 log, 4.17–14.0"),
 ]
+AUTHORS = "Romee van Dam and Joost Delsman (Deltares)"
 DOCS = {
     "rep16": "Revil, A. (2016). Final report on the electrical conductivity and induced polarization of 72 core "
              "samples for Deltares (docs/Report Revil final.docx), section 3.2, Figure 6 and Appendix A.",
@@ -546,6 +547,7 @@ def build(d, r, gd, pd_, hd, figs):
     run.bold, run.font.size, run.font.color.rgb = True, Pt(22), ACCENT
     R.p("Formation factor and surface conductivity of the 2016 and 2023 lab measurements compared: size of the differences and "
         "possible causes", size=13)
+    R.p(AUTHORS, size=12)
     R.p("FRESHEM-NL — formation factors — technical note", size=11, italic=True)
     R.p(f"{date.today().isoformat()}", size=11, italic=True)
     R.p("")
@@ -577,7 +579,7 @@ def build(d, r, gd, pd_, hd, figs):
         [("Geology and smectite ", "b"), "explain a small part. Within the marine NAWA and NAWO deposits SIP5 ECs is still "
          f"{ci('ECs:set5')} times SIP3. The cation exchange capacity (CEC) of both data sets is similar and accounts for only "
          f"{med5.loc['zm', 'ECs_cec']:.3f}–{med5.loc['k', 'ECs_cec']:.3f} S/m. At equal CEC and F, SIP5 ECs is {pci('ECs|F,CEC')} times higher."],
-        [("Porosity and F ", "b"), "are both higher in SIP5 (analysis by Romee van Dam), whereas F should go down with porosity. In clay the porosity difference comes "
+        [("Porosity and F ", "b"), "are both higher in SIP5, whereas F should go down with porosity. In clay the porosity difference comes "
          "from the calculation method. The ECs difference exceeds the in-situ/disturbed "
          f"range in {pc['ECs']['above_band']} of {n_units} units."],
         [("Likely causes ", "b"), "lie mainly in the measurements, not in the sediment: salt that was still in the clay, sandy clay and fine sand samples at the lowest salinity; swelling and "
@@ -607,7 +609,7 @@ def build(d, r, gd, pd_, hd, figs):
                "Can geology explain the gap: the origin of the samples, the NAWA and NAWO deposits of Zeeland, or their "
                "smectite content? (section 6)",
                "Do porosity and F differ as well, per lithostratigraphic unit, and is that within the difference between "
-               "in-situ and disturbed samples? (section 7, after an analysis by Romee van Dam)",
+               "in-situ and disturbed samples? (section 7)",
                "Can sample handling explain the differences: packing, air, swelling clay, or incomplete exchange of the salt? (section 8)"])
     R.p("All statistics are in ln-space and use the samples of the look-up table scripts (grouping_explorer.lab."
         "samples, default options: disturbed and unpaired in-situ samples, SIP5 where SIP3 ECs is missing, ECs at "
@@ -962,10 +964,10 @@ def build(d, r, gd, pd_, hd, figs):
 
     # --- 7 porosity and units ------------------------------------------------------------------
     R.h("7  Porosity and comparison per lithostratigraphic unit")
-    R.p("Romee van Dam compared SIP3 and SIP5 per lithostratigraphic unit, with the porosity included, and noted that porosity, "
-        "F and ECs are all higher in SIP5. This section checks and extends that analysis. Porosity, CEC and sample masses "
+    R.p("This section compares SIP3 and SIP5 per lithostratigraphic unit, with the porosity included. Porosity, "
+        "F and ECs are all higher in SIP5. Porosity, CEC and sample masses "
         "come from the full measurement table, which has them for the samples measured up to January 2026.")
-    R.h("7.1  Check of the numbers", 2)
+    R.h("7.1  Three units in detail", 2)
 
     def mean3(unit, sel):
         q = full[(full["unit"] == unit) & full["F"].notna() & sel]
@@ -982,10 +984,10 @@ def build(d, r, gd, pd_, hd, figs):
             ["BX-zm", "SIP3 in situ"] + mean3("BX-zm", ~s5_ & ins), ["", "SIP3 disturbed, all"] + mean3("BX-zm", ~s5_ & ~ins),
             ["", "SIP5"] + mean3("BX-zm", s5_)]
     R.table(["Unit-litho", "Data set", "n", "Boreholes", "Porosity", "F", "ECs (S/m)"], rows,
-            "Arithmetic means for the three units examined by Romee van Dam (ECs at the floor counted as 10⁻⁴ S/m).",
+            "Arithmetic means for three units (ECs at the floor counted as 10⁻⁴ S/m).",
             widths=[2.2, 5.2, 1.2, 1.9, 1.9, 1.7, 2.3], size=8.5, align="llrrrrr")
     R.bullets([
-        "The numbers are reproduced. SIP5 is also higher in the medians of almost all "
+        "Porosity, F and ECs are higher in SIP5 in these units. SIP5 is also higher in the medians of almost all "
         f"{n_units} unit-lithoclass combinations present in both data sets: porosity in {pc['phi']['median_higher']}, F in "
         f"{pc['F']['median_higher']} and ECs in all {pc['ECs']['median_higher']}.",
         "The three NAWA-kz pairs are from one borehole (Sint-Annen, Groningen) with a low F and ECs. Against all 13 disturbed "
@@ -1042,7 +1044,7 @@ def build(d, r, gd, pd_, hd, figs):
     ])
     R.h("7.3  All units against the in-situ/disturbed difference", 2)
     b = pd_["band"]
-    R.p("Romee van Dam proposed to test whether the differences between SIP5 and SIP3 are within the normal difference between "
+    R.p("This section tests whether the differences between SIP5 and SIP3 are within the normal difference between "
         "in-situ and disturbed samples. The SIP3 twins give that range. On average in situ and disturbed are equal (ratio "
         f"{b['phi']['ratio']:.2f} for porosity, {b['F']['ratio']:.2f} for F, {b['ECs']['ratio']:.2f} for ECs), and about 95 % of the "
         f"individual pairs lie within {b['phi']['lo']:.2f}–{b['phi']['hi']:.2f}, {b['F']['lo']:.2f}–{b['F']['hi']:.2f} and "
@@ -1270,6 +1272,15 @@ def build(d, r, gd, pd_, hd, figs):
         ["Lab table", "data/1-external/20261113_tbl20_WPchloride_FFdata.xlsx"],
         ["Full measurement table (porosity, CEC, masses)", "data/3-input/lab_results/20260126_tbl05_Measurementdata_Full.xlsx"],
     ], "Scripts and outputs (repository formationfactors).", widths=[4.6, 11.8], size=8.5, align="ll")
+
+    # --- 12 use of AI --------------------------------------------------------------------------
+    R.h("12  Use of AI")
+    R.p("Generative AI was used for this note: GitHub Copilot and Claude Code (Anthropic). Under direction of the authors, these tools "
+        "wrote and ran most of the analysis scripts, made the figures, searched and summarised literature, proposed explanations, and "
+        "drafted and edited the text. The lab measurements are not AI-generated, and all statistics are calculated by the scripts listed in "
+        "section 11. The authors are responsible for the content.")
+    R.doc.core_properties.author = AUTHORS
+    R.doc.core_properties.title = "Revil et al. (2017) and Richard et al. (2026): differences in F and ECs"
     return R
 
 
