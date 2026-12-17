@@ -542,10 +542,10 @@ def build(d, r, gd, pd_, hd, figs):
     # --- title -------------------------------------------------------------------------------
     t = R.doc.add_paragraph()
     t.paragraph_format.space_before = Pt(60)
-    run = t.add_run("SIP5 against SIP3: can the 2016 samples be used?")
+    run = t.add_run("Revil et al. (2017) and Richard et al. (2026): differences in F and ECs")
     run.bold, run.font.size, run.font.color.rgb = True, Pt(22), ACCENT
-    R.p("Why the 2016 SIP5 surface conductivity is several times the 2023 SIP3 value, and what to use in the "
-        "look-up tables", size=13)
+    R.p("Formation factor and surface conductivity of the 2016 and 2023 lab measurements compared: size of the differences and "
+        "possible causes", size=13)
     R.p("FRESHEM-NL — formation factors — technical note", size=11, italic=True)
     R.p(f"{date.today().isoformat()}", size=11, italic=True)
     R.p("")
@@ -564,24 +564,23 @@ def build(d, r, gd, pd_, hd, figs):
     f_text = (f"close to SIP3 in sandy clay and fine sand ({100 * f_vs3['kz']:+.0f} and {100 * f_vs3['zf']:+.0f} %) "
               f"but higher in clay ({100 * f_vs3['k']:+.0f} %) and medium sand ({100 * f_vs3['zm']:+.0f} %)")
     R.box("Summary", [
-        [("Question: ", "b"), "the 72 SIP5 samples (Revil, measured in 2016) fill gaps in the SIP3 data (2023) of the look-up tables. "
-         "Their surface conductivity ECs is several times that of SIP3 in the same lithoclass "
-         f"(clay {k5:.2f} against {k3:.3f} S/m, medium sand {m5:.2f} against {m3:.3f} S/m). Can they be used together?"],
-        [("Answer: no. ", "b"), "The difference comes mainly from the measurements, not from the sediment. Leave SIP5 out of the look-up tables, for "
-         "ECs and preferably also for F. For ECs in Zeeland, use the SIP3 values of marine deposits."],
-        [("SIP5 contradicts itself. ", "b"), f"In {n_above} of {n_bound} samples the published ECs is higher than the whole conductivity measured "
-         f"at 0.031 S/m, which the linear model does not allow. In medium sand this holds for {int(bd.loc['zm', 'above'])} of "
-         f"{int(bd.loc['zm', 'n'])} samples (median ECs {bd.loc['zm', 'published']:.2f} S/m, measured {bd.loc['zm', 'sigma_low']:.3f} S/m). No "
-         "other fit or choice of salinity steps brings SIP5 in line with SIP3 in all lithoclasses."],
+        [("Aim: ", "b"), "the 72 samples of Revil et al. (2017), here called SIP5, and the samples of Richard et al. (2026), here called SIP3, give different formation factors F and surface "
+         "conductivities ECs. This note quantifies the differences and investigates their causes."],
+        [("Differences: ", "b"), f"within the same stratigraphic units and lithoclasses, ECs is {pci('ECs')} times and F {pci('F')} times higher in SIP5. "
+         "The difference in ECs is already present in the raw conductivities, and remains with every fit type and choice of salinity steps in "
+         "at least part of the lithoclasses."],
+        [("Published ECs and raw data of SIP5 disagree: ", "b"), f"in {n_above} of {n_bound} samples the published ECs is higher than the whole "
+         f"conductivity measured at 0.031 S/m, which the linear model does not allow. In medium sand this holds for {int(bd.loc['zm', 'above'])} of "
+         f"{int(bd.loc['zm', 'n'])} samples (median ECs {bd.loc['zm', 'published']:.2f} S/m, measured {bd.loc['zm', 'sigma_low']:.3f} S/m)."],
         [("Duplicates: ", "b"), "17 pairs of SIP5 samples are adjacent, but measurement error is small next to the spread within a lithoclass. "
          "This is a minor issue."],
         [("Geology and smectite ", "b"), "explain a small part. Within the marine NAWA and NAWO deposits SIP5 ECs is still "
          f"{ci('ECs:set5')} times SIP3. The cation exchange capacity (CEC) of both data sets is similar and accounts for only "
          f"{med5.loc['zm', 'ECs_cec']:.3f}–{med5.loc['k', 'ECs_cec']:.3f} S/m. At equal CEC and F, SIP5 ECs is {pci('ECs|F,CEC')} times higher."],
-        [("Porosity and F ", "b"), "are also higher in SIP5 (analysis by Romee van Dam). In clay the porosity difference comes from the "
-         f"calculation method. F is {pci('F')} times higher, which does not fit the porosity. The ECs difference exceeds the in-situ/disturbed "
+        [("Porosity and F ", "b"), "are both higher in SIP5 (analysis by Romee van Dam), whereas F should go down with porosity. In clay the porosity difference comes "
+         "from the calculation method. The ECs difference exceeds the in-situ/disturbed "
          f"range in {pc['ECs']['above_band']} of {n_units} units."],
-        [("Likely causes: ", "b"), "salt that was still in the clay, sandy clay and fine sand samples at the lowest salinity; swelling and "
+        [("Likely causes ", "b"), "lie mainly in the measurements, not in the sediment: salt that was still in the clay, sandy clay and fine sand samples at the lowest salinity; swelling and "
          f"shrinking of clay (ECs at most {sw6['ECs_ratio'].max():.1f} times too high for a porosity change from 0.60 to 0.50); and trapped air or "
          "incomplete filling for F. The excess at 1 S/m, which also occurs in medium sand, remains unexplained. The lab can "
          "check most of this (section 10)."],
@@ -594,11 +593,12 @@ def build(d, r, gd, pd_, hd, figs):
     # --- 1 introduction -------------------------------------------------------------------
     R.h("1  Introduction")
     R.p("The look-up tables of formation factor F and surface conductivity ECs used by hem2chloride are based on the "
-        "SIP3 lab measurements of the 2023 sampling campaign (three salinities, Revil and co-workers, lab table "
+        "SIP3 lab measurements of the 2023 sampling campaign (three salinities, Richard et al., 2026 [6], lab table "
         "20261113_tbl20_WPchloride_FFdata.xlsx). Where a sample has no SIP3 result, the SIP5 result is used: these are "
-        "72 samples from 9 boreholes in Zeeland measured by Revil in 2016 (data_sampling_surface_conductance_"
+        "72 samples from 9 boreholes in Zeeland measured by Revil in 2016 (Revil et al., 2017 [3]; data_sampling_surface_conductance_"
         "results2JD.xlsx). The look-up table report already noted that SIP5 ECs is 3 to 67 times SIP3 ECs in the "
-        "same lithoclass and facies. This note examines six questions:")
+        "same lithoclass and facies. This note investigates the differences in F and ECs between the two data sets and their "
+        "possible causes, with six questions:")
     R.bullets(["Are SIP5 samples so close in location and geology that they are duplicates, and is the measurement "
                "error large compared with the spread of the data set? (section 2)",
                "How do the lab procedures of SIP5 and SIP3 differ? (section 3)",
@@ -1122,7 +1122,7 @@ def build(d, r, gd, pd_, hd, figs):
     ])
     R.p("Air or an empty part of the holder lowers the conductivity at every salinity. That raises F, but lowers ECs or leaves it about the same. "
         "These mechanisms therefore do not explain the ECs gap. If they cause the high F, it reflects lab conditions and not sediment "
-        "below the water table, which is a further reason not to use it. In clay the F difference is less certain "
+        "below the water table, unlike the F that applies in the field. In clay the F difference is less certain "
         f"(ratio {pm['F clay']['ratio']:.2f}, 95 % interval {pm['F clay']['lo']:.2f}–{pm['F clay']['hi']:.2f}), and the organic-rich SIP3 samples may lower F there.")
     R.p("The correspondence of 2016 points the same way. In field data from a nearby area, the older and lower formation factors fitted better than "
         "those of SIP5 at high salinity (above 3 S/m), and the field conductivity of fine sand was higher than in the lab [2]. The cause was not found "
@@ -1205,10 +1205,10 @@ def build(d, r, gd, pd_, hd, figs):
     R.p("No single cause explains everything. The common factor is that the main candidates are in the lab procedure and not in the sediment.")
 
     # --- 9 conclusions ------------------------------------------------------------------------
-    R.h("9  Conclusions and recommendations")
-    R.h("9.1  Conclusions", 2)
+    R.h("9  Conclusions")
+    R.h("9.1  Differences and causes", 2)
     R.bullets([
-        [("SIP5 and SIP3 are not comparable. ", "b"), f"Within the same units, SIP5 ECs is {pci('ECs')} times and F {pci('F')} times higher. The gap is in the "
+        [("SIP5 gives a higher ECs and F than SIP3. ", "b"), f"Within the same units, SIP5 ECs is {pci('ECs')} times and F {pci('F')} times higher. The gap is in the "
          "raw conductivities, mainly below about 4 S/m."],
         [("The published SIP5 ECs does not agree with the SIP5 measurements. ", "b"), f"In {n_above} of {n_bound} samples it is higher than the conductivity at "
          "the lowest salinity. In medium sand that step supports an ECs as low as in SIP3."],
@@ -1220,20 +1220,18 @@ def build(d, r, gd, pd_, hd, figs):
          "samples. F and ECs in the look-up tables do not depend on it."],
         [("Duplicates and measurement error are minor. ", "b"), "Averaging adjacent SIP5 samples changes group ECs by at most 1.5 times."],
     ])
-    R.h("9.2  Recommendations", 2)
+    R.h("9.2  What this means for the look-up tables", 2)
     R.bullets([
-        [("Leave SIP5 out of the look-up tables, preferably for F as well. ", "b"), f"Only {gone} SIP5 samples (NAWO sand without a size class) are from a "
-         f"unit and lithoclass that SIP3 lacks. Without SIP5 the geometric mean F changes by {100 * dF['k']:+.0f} % in clay and at most "
-         f"{100 * max(abs(v) for k, v in dF.items() if k != 'k'):.0f} % in the other lithoclasses."],
-        [("Use the SIP3 values of marine deposits for ECs in Zeeland: ", "b"), ", ".join(f"{li} {M.loc[(li, 'marine'), 'E3']:.3f}" for li in main4) +
-         " S/m. These are higher than the lithoclass averages, so the distinction by facies in the look-up table is needed."],
-        [("Show the effect on the flight lines ", "b"), "with a Monte Carlo run on SIP3-only tables."],
-        [("If SIP5 F is kept anyway, ", "b"), "refit it on 1.04–14.0 S/m and exclude B48B9742 2.6 m, whose F is below the physical limit."],
-        [("Add SIP3 measurements of clay from Zeeland. ", "b"), "Without SIP5, NAWO clay has eight samples, all from North Holland and half of them "
-         "organic-rich."],
-        [("Do not use the lab porosity of SIP3 clay and peat, ", "b"), "for example for Archie exponents."],
-        [("Interpret very low SIP3 ECs in sand with care. ", "b"), "SIP3 ECs rests on the lowest salinity step, and for medium and coarse sand mostly on the "
-         "0.03–1 S/m steps."],
+        [("Mixing the data sets ", "b"), "carries the measurement difference into the statistics of the look-up tables. Without SIP5 the geometric mean F "
+         f"changes by {100 * dF['k']:+.0f} % in clay and at most {100 * max(abs(v) for k, v in dF.items() if k != 'k'):.0f} % in the other lithoclasses, and "
+         "ECs becomes 1.6–2.4 times lower (groups of Table 3)."],
+        [("SIP3 values of marine deposits ", "b"), "are the closest match for Zeeland: ECs " + ", ".join(f"{li} {M.loc[(li, 'marine'), 'E3']:.3f}" for li in main4) +
+         " S/m, higher than the lithoclass averages."],
+        [("Coverage: ", "b"), f"{gone} SIP5 samples (NAWO sand without a size class) are from a unit and lithoclass that SIP3 lacks. SIP3 has eight samples of NAWO "
+         "clay, all from North Holland and half of them organic-rich; measurements of clay from Zeeland would help most."],
+        [("One SIP5 sample is wrong: ", "b"), "B48B9742 2.6 m has an F below the physical limit (section 2.1)."],
+        [("SIP3 has its own uncertainties: ", "b"), "ECs rests on the lowest salinity step, for medium and coarse sand mostly on the 0.03–1 S/m steps, and the "
+         "porosity of clay and peat is too low for Archie exponents."],
     ])
     R.h("10  Questions for the lab")
     R.p(("SIP5: salinity steps", "b"))
