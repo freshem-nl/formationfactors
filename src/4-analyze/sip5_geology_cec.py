@@ -4,16 +4,14 @@
 2. ECs of SIP5 against SIP3 with ever closer geology: lithoclass, marine facies, NAWA + NAWO, and NAWA + NAWO in the
    south-west. A mixed model of ln ECs (lithoclass, unit, region, SIP5; random borehole effect) tests region and data set.
 3. Smectite proxies. No XRD exists for either data set. The CEC of the SIP5 samples is in Table 1 of Revil et al.
-   (2017); the CEC of the SIP3 samples was measured but is not in the lab table, only in Figure 8 of the Geophysics
-   manuscript GEO-2024-0846, which is digitised here per lithology group (no link to individual samples). The normalised
-   chargeability Mn, which scales with CEC, is available per sample for both.
+   (2017); the CEC of the SIP3 samples is in the full measurement table (tbl05) and handled in
+   sip5_porosity_lithostrat.py. The normalised chargeability Mn, which scales with CEC, is available per sample for both.
 4. ECs expected from the measured CEC with the model of Revil: ECs = B rho_g CEC / (F phi), B = 3.1e-9 m2/(V s) (Na+, 25 C;
    GEO-2024-0846 eq. 8, p. 9), rho_g = 2650 kg/m3, and the CEC needed to reach the published SIP5 ECs.
 
-Needs the two PDFs in docs/ (not in git). Output in data/4-output/sip5_geology.
+Needs the PDF of Revil et al. (2017) in docs/ (not in git). Output in data/4-output/sip5_geology.
 """
 import importlib
-import io
 import os
 import re
 import sys
@@ -24,8 +22,6 @@ import fitz
 import numpy as np
 import pandas as pd
 import statsmodels.formula.api as smf
-from PIL import Image
-from scipy import ndimage
 from scipy.spatial.distance import cdist
 
 REPO = Path(__file__).resolve().parents[2]
@@ -38,7 +34,6 @@ ref = importlib.import_module("sip5_refit_sip3_salinities")
 
 OUT = REPO / "data" / "4-output" / "sip5_geology"
 PDF_2017 = REPO / "docs" / "Reviletal___2017___Water_Resources_Research.pdf"
-PDF_GEO = REPO / "docs" / "GEO-2024-0846_Proof_hi.pdf"
 MN = "SIP1_InPhaseCond_Mn_at10K10Hz_S/m"
 UNITS = ["NAWA", "NAWO"]
 LITHOS = ["k", "kz", "zf", "zm"]
@@ -76,34 +71,6 @@ def cec_sip5():
     t[num] = t[num].apply(pd.to_numeric, errors="coerce")
     assert len(t) == 72 and t["prefix"].is_unique
     return t
-
-
-def cec_sip3_figure():
-    """CEC of the SIP3 samples digitised from Figure 8 of GEO-2024-0846 (page 45 of the PDF).
-
-    Touching symbols are counted by their area. Accurate to a few per cent on the axis; counts are approximate."""
-    with fitz.open(PDF_GEO) as d:
-        a = np.array(Image.open(io.BytesIO(d.extract_image(d[44].get_images()[0][0])["image"])).convert("RGB")).astype(int)
-    assert a.shape[:2] == (1052, 926)
-    r, g, b = a[..., 0], a[..., 1], a[..., 2]
-    red, blue = (r > 200) & (g < 60) & (b < 60), (r < 60) & (g < 60) & (b > 170)
-    orange = (r > 200) & (g > 80) & (g < 150) & (b < 110)
-    yy, xx = np.mgrid[:1052, :926]
-    top = (yy > 135) & (yy < 500) & (xx > 70) & (xx < 547) & ~((yy > 390) & (xx > 385))
-    bot = (yy > 570) & (yy < 990) & (xx > 70) & (xx < 549) & ~((yy > 925) & (xx < 280)) & ~(
-        (yy > 585) & (yy < 618) & (xx > 265) & (xx < 375))
-    out = []
-    for group, m, log0, decades in [("fine sand", red & top, -1, 3), ("coarse sand", blue & top, -1, 3),
-                                    ("clay-rich", red & bot, 0, np.log10(200)), ("clay-rich", orange & bot, 0, np.log10(200)),
-                                    ("organic-rich", blue & bot, 0, np.log10(200))]:
-        lbl, k = ndimage.label(m, np.ones((3, 3)))
-        size = ndimage.sum(m, lbl, range(1, k + 1))
-        cx = np.array(ndimage.center_of_mass(m, lbl, range(1, k + 1)))[:, 1]
-        ok = size >= 10
-        one = np.median(size[ok])
-        for s, x in zip(size[ok], cx[ok]):
-            out += [(group, 10 ** (log0 + (x - 68.5) / 480 * decades))] * max(1, round(s / one))
-    return pd.DataFrame(out, columns=["group", "cec"])
 
 
 def sample_table():
@@ -193,13 +160,13 @@ def compute():
     corr = {"spearman": c["cec"].corr(c["ECs"], method="spearman"), "cec_range": (c.loc[ok, "cec"].min(), c.loc[ok, "cec"].max()),
             "slope": np.polyfit(np.log(c.loc[ok, "cec"] / tort[ok]), np.log(c.loc[ok, "ECs"]), 1)[0]}
     return {"samples": u, "boreholes": bh, "origin": origin, "nearest_naw_m": near, "matched": matched, "models": models,
-            "regional": reg_tab, "naw": regional, "cec5": c, "cec3": cec_sip3_figure(), "corr": corr}
+            "regional": reg_tab, "naw": regional, "cec5": c, "corr": corr}
 
 
 def main():
     OUT.mkdir(parents=True, exist_ok=True)
     r = compute()
-    for k in ["origin", "matched", "regional", "cec5", "cec3", "boreholes"]:
+    for k in ["origin", "matched", "regional", "cec5", "boreholes"]:
         r[k].to_csv(OUT / f"{k}.csv", index=(k == "origin"))
     pd.DataFrame([(k, *v) for k, v in r["models"].items() if isinstance(v, tuple)],
                  columns=["effect", "ratio", "lo95", "hi95", "p"]).to_csv(OUT / "mixed_model.csv", index=False)
@@ -211,7 +178,7 @@ def main():
     print("nearest SIP3 NAWA/NAWO borehole (km):", np.round(r["nearest_naw_m"] / 1000, 1), r["corr"])
     c = r["cec5"]
     print(c.groupby("litho")[["cec", "ssa", "F", "phi", "ECs", "ECs_refit", "ECs_cec", "cec_needed", "mn_paper"]].median().round(4))
-    print(c.groupby("group")["cec"].describe().round(1), "\n", r["cec3"].groupby("group")["cec"].describe().round(1))
+    print(c.groupby("group")["cec"].describe().round(1))
 
 
 if __name__ == "__main__":
