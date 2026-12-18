@@ -7,6 +7,7 @@ Tests that need local data (lab table, published run outputs, frames) are skippe
 import sys
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 import numpy as np
 import pandas as pd
@@ -81,6 +82,48 @@ class SampleOptions(unittest.TestCase):
             fac = [f for grp in v["facies"] for f in grp]
             self.assertEqual(len(fac), len(set(fac)), litho)
             self.assertTrue(set(fac) <= set(lab.FACIES_ORDER))
+
+
+class PreferInSituSamples(unittest.TestCase):
+    @staticmethod
+    def samples_frame():
+        rows = [
+            (1, "disturbed", "BH1_001", 2.0, 0.1),
+            (2, "insitu_paired", "BH1_001", 2.1, 0.11),
+            (3, "disturbed", "BH2_002", 3.0, 0.2),
+            (4, "insitu_paired", "BH2_002", np.nan, 0.21),
+            (5, "disturbed", "BH3_003", 4.0, 0.3),
+        ]
+        return pd.DataFrame([
+            {
+                "id": sample_id, "type": sample_type, "twin_key": twin_key,
+                "F3": ff, "E3": ecs, "sip5_used": False, "F5": np.nan, "E5": np.nan,
+                "litho": "k", "strat": "NAWA", "facies": "marien", "StratLithoklasse": "k",
+                "Boornummer": f"BH{sample_id}", "Sample_Nr": f"SN{sample_id}",
+                "SampleTop_m": 1.0, "Plaats": "test", "X_RD_m": 0.0, "Y_RD_m": 0.0,
+            }
+            for sample_id, sample_type, twin_key, ff, ecs in rows
+        ])
+
+    def test_prefers_available_paired_insitu_and_falls_back_to_disturbed(self):
+        with patch.object(lab, "load_lab", return_value=self.samples_frame()):
+            result = lab.samples({"types": ["disturbed"], "prefer_insitu": True})
+
+        self.assertEqual(result["id"].tolist(), [2, 3, 5])
+        self.assertEqual(result["type"].tolist(), ["insitu_paired", "disturbed", "disturbed"])
+
+    def test_without_preference_keeps_selected_types(self):
+        with patch.object(lab, "load_lab", return_value=self.samples_frame()):
+            result = lab.samples({"types": ["disturbed"], "prefer_insitu": False})
+
+        self.assertEqual(result["id"].tolist(), [1, 3, 5])
+
+    def test_manual_exclusion_of_insitu_uses_disturbed_twin(self):
+        with patch.object(lab, "load_lab", return_value=self.samples_frame()):
+            result = lab.samples({"types": ["disturbed"], "prefer_insitu": True, "excluded": [2]})
+
+        self.assertIn(1, result["id"].tolist())
+        self.assertTrue(result.loc[result["id"] == 2, "excluded"].item())
 
 
 @unittest.skipUnless(lab.FN_LAB.exists(), "lab table missing")

@@ -47,6 +47,7 @@ TYPES = {  # sample type -> label
 DEFAULT_OPTIONS = {
     "types": ["disturbed", "insitu_unpaired"],
     "sip5": True,
+    "prefer_insitu": False,
     "ecs_floor": "missing",  # value | missing | exclude
     "min_n": 5,
     "alpha": 0.1,
@@ -64,6 +65,7 @@ def load_lab(fn: Path = FN_LAB) -> pd.DataFrame:
     df = df.reset_index(drop=True)
     df["id"] = np.arange(len(df))
     twin_key = df["Boornummer"] + "_" + df["Sample_Nr"].str[2:]
+    df["twin_key"] = twin_key
     insitu = df["Type_name"].str.contains("inSitu")
     twins = set(twin_key[~insitu])
     t = df["Type_name"]
@@ -90,7 +92,10 @@ def samples(options: dict | None = None) -> pd.DataFrame:
     script), excluded (manual)."""
     o = {**DEFAULT_OPTIONS, **(options or {})}
     lab = load_lab()
-    d = lab[lab["type"].isin(o["types"])].copy()
+    types = list(o["types"])
+    if o["prefer_insitu"] and "disturbed" in types and "insitu_paired" not in types:
+        types.append("insitu_paired")
+    d = lab[lab["type"].isin(types)].copy()
     use5 = d["sip5_used"] & bool(o["sip5"])
     d["F"] = np.where(use5, d["F5"], d["F3"])
     d["ECs"] = np.where(use5, d["E5"], d["E3"])
@@ -104,6 +109,9 @@ def samples(options: dict | None = None) -> pd.DataFrame:
     elif o["ecs_floor"] != "value":
         raise ValueError(f"ecs_floor must be value, missing or exclude, not {o['ecs_floor']!r}")
     d["excluded"] = d["id"].isin(set(o.get("excluded") or []))
+    if o["prefer_insitu"]:
+        insitu_pairs = set(d.loc[(d["type"] == "insitu_paired") & ~d["excluded"], "twin_key"].dropna())
+        d = d[~((d["type"] == "disturbed") & d["twin_key"].isin(insitu_pairs))]
     d["strat_ok"] = d["StratLithoklasse"].notna()
     d = d.rename(columns={"Boornummer": "borehole", "Sample_Nr": "sample", "SampleTop_m": "depth",
                           "Plaats": "place"})

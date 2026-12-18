@@ -82,9 +82,12 @@ function loadPreset(name) {
 
 function renderOptions() {
   const o = S.options;
-  $("opt-types").innerHTML = Object.entries(S.init.types).map(([k, lbl]) =>
-    `<label title="${lbl}"><input type="checkbox" data-type="${k}" ${o.types.includes(k) ? "checked" : ""}> ${lbl}</label>`).join("");
+  $("opt-types").innerHTML = Object.entries(S.init.types).map(([k, lbl]) => {
+    const pairedAuto = k === "insitu_paired" && !o.types.includes(k) && o.prefer_insitu && o.types.includes("disturbed");
+    return `<label title="${lbl}"><input type="checkbox" data-type="${k}" ${o.types.includes(k) || pairedAuto ? "checked" : ""} ${pairedAuto ? "disabled" : ""}> ${lbl}</label>`;
+  }).join("");
   $("opt-sip5").checked = !!o.sip5;
+  $("opt-prefer-insitu").checked = !!o.prefer_insitu;
   document.querySelectorAll("input[name=floor]").forEach((r) => { r.checked = r.value === o.ecs_floor; });
   $("opt-minn").value = o.min_n;
   $("opt-alpha").value = o.alpha;
@@ -103,6 +106,9 @@ function bindOptions() {
     commit(null, op);
   });
   $("opt-sip5").onchange = (e) => { const op = clone(S.options); op.sip5 = e.target.checked; commit(null, op); };
+  $("opt-prefer-insitu").onchange = (e) => {
+    const op = clone(S.options); op.prefer_insitu = e.target.checked; commit(null, op); renderOptions();
+  };
   document.querySelectorAll("input[name=floor]").forEach((r) => {
     r.onchange = () => { const op = clone(S.options); op.ecs_floor = r.value; commit(null, op); };
   });

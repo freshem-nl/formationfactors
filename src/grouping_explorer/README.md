@@ -16,6 +16,10 @@ python src/grouping_explorer/nomenclator.py   # optional: (re)fetch the DINOloke
 `server.py --port 8051 --no-browser` picks another port and doesn't open a browser. When the nomenclator cache is
 missing, the server fetches it once in the background (`--no-fetch` prevents that).
 
+To reopen the saved data snapshot with the current source code, run
+`src\grouping_explorer\start_viewer.bat`. It starts on port 8051 by default; pass another port if needed, then open
+`http://127.0.0.1:8051` in a browser. The browser stores the current grouping and options for that local address.
+
 Requirements: numpy, pandas, scipy, numba and pyarrow, plus a sibling checkout of `chloride_uncertainties` (or set
 `CHLORIDE_UNCERTAINTIES_ROOT`). `frames.py` needs the test-set caches of `compare_cl_relations.py` and
 `compare_lut_versions.py` there: `data/2-interim/cl_relation_testset` and `data/2-interim/lut_versions`. The server
@@ -46,8 +50,9 @@ elsewhere). The lab table goes into the package, so share the package only withi
   v5n is the v4 grouping on the new data. Their look-up tables are identical to the published v5g and v5n tables
   (see the tests).
 - **Sample options:** sample types (disturbed, horizontal, in-situ with or without a disturbed twin), SIP5 where the
-  SIP3 ECs is missing, ECs at the reporting floor (as value / missing / left out), min n and α. Clicking a sample in
-  the plot leaves it out, or brings it back.
+  SIP3 ECs is missing, an option to prefer paired in-situ samples and fall back to their disturbed twin, ECs at the
+  reporting floor (as value / missing / left out), min n and α. When enabled, paired in-situ samples are considered
+  automatically if disturbed is selected. Clicking a sample in the plot leaves it out, or brings it back.
 - **Groups:** drag facies chips between facies groups, the "+ facies group" slot and the lithoclass box. Drag unit
   chips from the unit row of a lithoclass into a unit group or onto "+ unit", and back to the row to remove them. ⇹
   splits a merged group and × removes a unit group. Each box shows n, F and ECs (exp of the mean ln) and a

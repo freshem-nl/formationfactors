@@ -105,8 +105,9 @@ Everything runs on your own computer. The app does not send data anywhere.
   Kruskal-Wallis / Dunn and Mann-Whitney tests (option above the board). Ctrl+Z undoes a step.
 - **Start from** a preset: v5g (test-based groups) or v5n (the v4 groups on the new data). **Suggest from tests**
   derives a complete grouping from the samples you selected.
-- **Sample options**: sample types, SIP5, ECs at the reporting floor, min n and α. Click a sample in the plot to
-  leave it out, or bring it back.
+- **Sample options**: sample types, SIP5, an option to prefer paired in-situ samples and fall back to their
+  disturbed twin, ECs at the reporting floor, min n and α. Paired in-situ samples are considered automatically if
+  disturbed is selected. Click a sample in the plot to leave it out, or bring it back.
 - **Plot**: F against ECs for the selected groups. Click a box, Ctrl/Shift-click to add more, and click a
   lithoclass name for the whole lithoclass. Each group gets an outline and the mean ± 1σ box the Monte Carlo
   draws from.
